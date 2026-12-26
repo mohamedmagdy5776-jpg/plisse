@@ -14,19 +14,25 @@ export function initSync(statusCb) {
 function ready() {
   client = google.accounts.oauth2.initTokenClient({
     client_id: GOOGLE_CLIENT_ID, scope: SCOPE,
-    callback: r => { if (r.access_token) { token = r.access_token; tokenExp = Date.now() + (r.expires_in - 60) * 1000; store.ui.signedIn = true; store.saveUI(); syncNow(); } }
+    callback: r => { if (r.access_token) { token = r.access_token; tokenExp = Date.now() + (r.expires_in - 60) * 1000; store.ui.signedIn = true; store.saveUI(); syncNow(); } },
+    error_callback: () => { if (store.ui.signedIn) onStatus('expired'); }
   });
   if (store.ui.signedIn) client.requestAccessToken({ prompt: '' }); else onStatus('off');
   addEventListener('online', () => syncNow());
-  setInterval(() => syncNow(), 60000);
+  // الموبايل بيوقّف البرنامج في الخلفية: نزامن أول ما يتقفل وأول ما يرجع
+  document.addEventListener('visibilitychange', () => syncNow());
+  setInterval(() => syncNow(), 30000);
 }
 export const signIn = () => client?.requestAccessToken({ prompt: 'consent' });
+// لما الدخول بيخلص (كل ساعة تقريبًا) بنجدده بضغطة من غير ما يسأل تاني
+export const reconnect = () => client?.requestAccessToken({ prompt: '' });
+export const pending = () => store.records.filter(r => (r.updatedAt || 0) > (store.ui.lastSync || 0)).length;
 export function signOut() { if (token) google.accounts.oauth2.revoke(token); token = null; store.ui.signedIn = false; store.saveUI(); onStatus('off'); }
 export const isOn = () => !!token && Date.now() < tokenExp;
 
 async function api(url, opt = {}) {
   const r = await fetch(url, { ...opt, headers: { Authorization: 'Bearer ' + token, ...(opt.headers || {}) } });
-  if (r.status === 401) { token = null; client.requestAccessToken({ prompt: '' }); throw new Error('auth'); }
+  if (r.status === 401) { token = null; tokenExp = 0; throw new Error('auth'); }
   if (!r.ok) throw new Error('drive ' + r.status);
   return r;
 }
@@ -54,21 +60,31 @@ async function writeJSON(name, data) {
   ids[name] = r.id;
 }
 let timer = null;
-export function syncSoon() { clearTimeout(timer); timer = setTimeout(syncNow, 4000); }
+export function syncSoon() { clearTimeout(timer); timer = setTimeout(syncNow, 1200); }
+let again = false;
 export async function syncNow() {
-  if (!isOn() || busy || !navigator.onLine) { if (!isOn() && GOOGLE_CLIENT_ID) onStatus('off'); return; }
-  busy = true; onStatus('syncing');
+  if (busy) { again = true; return; }
+  if (!isOn()) { if (GOOGLE_CLIENT_ID) onStatus(store.ui.signedIn ? 'expired' : 'off'); return; }
+  if (!navigator.onLine) { onStatus('err'); return; }
+  busy = true; onStatus('syncing'); const started = Date.now();
   try {
     await ensureFolder();
     const remote = (await readJSON('orders.json'))?.records || [];
     store.records = mergeRecords(store.records, remote); store.saveRecords();
     await writeJSON('orders.json', { app: 'plisse', version: 1, updatedAt: Date.now(), records: store.records });
+    // اتأكد إن مفيش جهاز تاني كتب في نفس اللحظة ومسح حاجة: اقرا تاني وادمج
+    const check = (await readJSON('orders.json'))?.records || [];
+    const ids2 = new Set(check.map(r => r.id + ':' + (r.updatedAt || 0)));
+    if (store.records.some(r => !ids2.has(r.id + ':' + (r.updatedAt || 0)))) again = true;
+    store.records = mergeRecords(store.records, check); store.saveRecords();
+    store.ui.lastSync = started; store.saveUI();
     const rp = await readJSON('prices.json');
     if (rp && (!store.prices || rp.updatedAt > store.prices.updatedAt)) { store.prices = rp; store.savePrices(); }
     else if (store.prices && (!rp || store.prices.updatedAt > rp.updatedAt)) await writeJSON('prices.json', store.prices);
     const ex = await readJSON('expertise.json');
     if (ex && (!store.expertise || ex.updatedAt !== store.expertise.updatedAt)) { store.expertise = ex; store.saveExp(); }
     onStatus('ok');
-  } catch (e) { console.warn(e); onStatus('err'); }
+  } catch (e) { console.warn(e); onStatus(isOn() ? 'err' : 'expired'); }
   busy = false;
+  if (again) { again = false; setTimeout(syncNow, 1500); }
 }

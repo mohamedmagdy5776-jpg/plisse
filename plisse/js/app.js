@@ -2,7 +2,8 @@ import { T, LANGS, RTL } from './i18n.js';
 import { calc, cost, PRICE_DEFAULTS, tcode } from './engine.js';
 import { HISTORY } from './history.js';
 import { store, uid } from './store.js';
-import { initSync, signIn, signOut, syncSoon, syncNow } from './sync-drive.js';
+import { initSync, signIn, signOut, syncSoon, syncNow, reconnect, pending } from './sync-drive.js';
+const VER = 'v9';
 import { draw2d, draw3d } from './viz.js';
 import { printSheets } from './print.js';
 import { planBars, planPaired } from './optimize.js';
@@ -12,6 +13,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const r2 = x => Math.round(x * 100) / 100;
 const U = Object.assign({ lang: 'ar', view: 'calc', cur: null, showCost: false, mode: '2', A: 1, q: '', withCost: false, day: '', dayCost: true }, store.ui);
+delete U.signedIn; delete U.lastSync; // دول بتوع المزامنة، مش بتوع الشاشة
 const t = k => T[U.lang][k] ?? T.ar[k] ?? k;
 const saveUI = () => { Object.assign(store.ui, U); store.saveUI(); };
 const P = () => Object.assign({}, PRICE_DEFAULTS, store.prices?.values || {});
@@ -252,20 +254,28 @@ function viewDev() {
   <table><tbody>${edits.map(r => `<tr><td>${esc(r.cust)}</td><td>${r.w}×${r.h}</td><td>${Object.entries(r.ov).map(([k, v]) => k + '=' + v).join(' ')}</td></tr>`).join('')}</tbody></table></section>`;
 }
 /* ---------- الهيكل ---------- */
-const STAT = { ok: 'syncOk', off: 'syncOff', syncing: 'syncing', err: 'syncErr', setup: 'setup' };
+const STAT = { ok: 'syncOk', off: 'syncOff', syncing: 'syncing', err: 'syncErr', setup: 'setup', expired: 'syncExpired' };
 let syncState = 'off';
-function status(s) { syncState = s; const e = $('sync'); if (e) { e.textContent = t(STAT[s]); e.className = 'sync ' + s; } const b = $('bLogin'); if (b) b.textContent = s === 'off' || s === 'setup' ? t('login') : t('logout'); if (s === 'ok' && U.view !== 'calc') render(); }
+function syncText(s) { const n = pending(); return t(STAT[s]) + (n && s !== 'ok' && s !== 'syncing' && s !== 'setup' && s !== 'off' ? ` · ${n} ${t('notSynced')}` : ''); }
+function status(s) { syncState = s; const e = $('sync'); if (e) { e.textContent = syncText(s); e.className = 'sync ' + s; } const b = $('bLogin'); if (b) b.textContent = s === 'off' || s === 'setup' ? t('login') : t('logout'); if (s === 'ok' && U.view !== 'calc') render(); }
 function render() {
   document.documentElement.lang = U.lang; document.documentElement.dir = RTL.includes(U.lang) ? 'rtl' : 'ltr';
-  $('hdr').innerHTML = `<div><h1>${t('title')}</h1><span id="sync" class="sync ${syncState}">${t(STAT[syncState])}</span></div>
+  $('hdr').innerHTML = `<div><h1>${t('title')}</h1><span id="sync" class="sync ${syncState}">${syncText(syncState)}</span> <span class="hint">${VER}</span></div>
   <nav>${['calc', 'day', 'opt', 'hist', 'prices', 'dev'].map(v => `<button data-v="${v}" aria-pressed="${U.view === v}">${t(v)}</button>`).join('')}
   <select id="lang">${Object.entries(LANGS).map(([k, l]) => opt(k, U.lang, l)).join('')}</select><button id="bLogin">${syncState === 'off' || syncState === 'setup' ? t('login') : t('logout')}</button></nav>`;
-  $('hdr').querySelectorAll('[data-v]').forEach(b => (b.onclick = () => { if (U.view === 'calc' && b.dataset.v !== 'calc') { flush(); cur = blank(); U.cur = null; } U.view = b.dataset.v; saveUI(); render(); }));
+  $('hdr').querySelectorAll('[data-v]').forEach(b => (b.onclick = () => { if (U.view === 'calc' && b.dataset.v !== 'calc') { flush(); cur = blank(); U.cur = null; } U.view = b.dataset.v; saveUI(); render(); syncNow(); }));
   $('lang').onchange = e => { U.lang = e.target.value; saveUI(); render(); };
   $('bLogin').onclick = () => (syncState === 'off' || syncState === 'setup' ? signIn() : signOut());
+  $('sync').onclick = () => (syncState === 'expired' ? reconnect() : syncNow());
   const v = { calc: [viewCalc, bindCalc], day: [viewDay, bindDay], opt: [viewOpt, bindOpt], hist: [viewHist, bindHist], prices: [viewPrices, bindPrices], dev: [viewDev, () => {}] }[U.view] || [viewCalc, bindCalc];
   $('app').innerHTML = v[0](); v[1]();
 }
 render();
 initSync(status);
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  // لما تنزل نسخة جديدة: بتشتغل لوحدها من غير ما تمسح حاجة
+  const had = !!navigator.serviceWorker.controller; let done = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !done) { done = true; flush(); location.reload(); } });
+  navigator.serviceWorker.register('sw.js').then(r => { r.update(); setInterval(() => r.update(), 30 * 60000); });
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });

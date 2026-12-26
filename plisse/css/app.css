@@ -45,3 +45,4 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:600;padding:8px 0}
 
 .rodw{margin:8px 0 12px}.rod{display:flex;direction:ltr;height:30px;border:1px solid #0003;border-radius:5px;overflow:hidden;background:#fff;margin:4px 0}.rod i{font-style:normal;font-size:11px;display:flex;align-items:center;justify-content:center;color:#fff;border-right:2px solid #fff;overflow:hidden;white-space:nowrap}.rod i.W{background:#1d2bd8}.rod i.L{background:#4f6fa8}.rod i.inL{background:#2f8a5a}.rod i.rest{background:repeating-linear-gradient(45deg,#eee,#eee 4px,#ddd 4px,#ddd 8px);border:0}
 @media print{.rod i{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+.sync{cursor:pointer}.sync.expired,.sync.err{background:#ffd54a;color:#3a2a00;padding:2px 8px;border-radius:6px;font-weight:700}
