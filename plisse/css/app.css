@@ -40,5 +40,5 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:600;padding:8px 0}
 .modal{position:fixed;inset:0;background:#0008;display:grid;place-items:center;z-index:20}.modal .card{max-width:360px}
 #printArea{display:none}
 @media print{body.printing header,body.printing main,body.printing .modal{display:none!important}body.printing #printArea{display:block;color:#000}
- #printArea h1{font-size:22px}#printArea h2{font-size:16px;margin:14px 0 6px}#printArea .pw{break-inside:avoid}#printArea table{font-size:13px}#printArea th,#printArea td{border-bottom:1px solid #999}}
+ #printArea h1{font-size:22px}#printArea h2{font-size:16px;margin:14px 0 6px}#printArea .pw{break-inside:avoid}#printArea .pb{break-before:page}#printArea table{font-size:13px}#printArea th,#printArea td{border-bottom:1px solid #999}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
