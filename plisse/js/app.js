@@ -3,7 +3,7 @@ import { calc, cost, PRICE_DEFAULTS, tcode } from './engine.js';
 import { HISTORY } from './history.js';
 import { store, uid } from './store.js';
 import { initSync, signIn, syncSoon, syncNow, pending, isLinked } from './sync-drive.js';
-const VER = 'v11';
+const VER = 'v13';
 import { draw2d, draw3d } from './viz.js';
 import { printSheets } from './print.js';
 import { planBars, planPaired } from './optimize.js';
@@ -41,7 +41,7 @@ const num = (k, st, sty = '') => `<label${sty}>${t(k)}<input id="f_${k}" data-k=
 function form() {
   const two = cur.type === 'double', mats = ['screen', 'cell', 'curtain', 'blackout'];
   return `<div class="row">${num('w', 0.1)}${num('h', 0.1)}${num('qty', 1, ' class="sm"')}</div>
-  <div class="row">${sel('type', ['single', 'double'], t('type'))}${sel('mat', mats, two ? t('s1') : t('mat'))}${two ? sel('mat2', mats, t('s2'), cur.mat2 || cur.mat) : ''}${two ? sel('motion', ['mid', 'full'], t('motion')) : ''}
+  <div class="row">${sel('type', ['single', 'double'], t('type'))}${sel('mat', mats, two ? t('s1') : t('mat'))}${two ? sel('mat2', mats, t('s2'), cur.mat2 || cur.mat) : ''}${two ? sel('motion', ['mid', 'full'], t('motion')) : ''}${sel('inl', ['1', '2'], t('inlN'), String(cur.inl || (two ? 2 : 1)))}
   ${two ? `<label class="chk"><input type="checkbox" id="f_mag" data-k="mag"${cur.mag ? ' checked' : ''}> ${t('mag')}</label>` : ''}</div>
   <div class="row"><label>${two ? t('color') + ' · ' + t('s1') : t('color')}<input id="f_color" data-k="color" value="${esc(cur.color || '')}"></label>${two ? `<label>${t('color') + ' · ' + t('s2')}<input id="f_color2" data-k="color2" value="${esc(cur.color2 || '')}"></label>` : ''}</div>
   <div class="row"><label>${t('room')}<input id="f_room" data-k="room" value="${esc(cur.room)}"></label><label>${t('note')}<input id="f_note" data-k="note" value="${esc(cur.note)}"></label></div>`;
@@ -64,7 +64,7 @@ function costHTML(r, c) {
   return `<table class="cost"><tbody>${k.lines.map(l => `<tr><td>${t(l.key)}</td><td>${r2(l.qty)} ${t(l.unit)} × ${l.price}</td><td>${r2(l.total)}</td></tr>`).join('')}
   <tr class="tot"><td>${t('total')}</td><td></td><td>${r2(k.total).toLocaleString()} ${t('cur')}</td></tr></tbody></table>`;
 }
-function specs(r) { return `${t(r.type)} · ${t(r.mat)}${r.type === 'double' ? ' + ' + t(r.mat2 || r.mat) + ' · ' + t(r.motion) + (r.mag ? ' · ' + t('mag') : '') : ''} · ${r.w} × ${r.h} ${t('cm')}${r.qty > 1 ? ' × ' + r.qty : ''}${r.color ? ' · ' + t('color') + ': ' + esc(r.color) + (r.type === 'double' && r.color2 ? ' / ' + esc(r.color2) : '') : (r.type === 'double' && r.color2 ? ' · ' + t('color') + ': — / ' + esc(r.color2) : '')}${r.room ? ' · ' + esc(r.room) : ''}`; }
+function specs(r) { return `${t(r.type)} · ${t(r.mat)}${r.type === 'double' ? ' + ' + t(r.mat2 || r.mat) + ' · ' + t(r.motion) + (r.mag ? ' · ' + t('mag') : '') : ''} · ${r.w} × ${r.h} ${t('cm')}${r.qty > 1 ? ' × ' + r.qty : ''}${r.color ? ' · ' + t('color') + ': ' + esc(r.color) + (r.type === 'double' && r.color2 ? ' / ' + esc(r.color2) : '') : (r.type === 'double' && r.color2 ? ' · ' + t('color') + ': — / ' + esc(r.color2) : '')}${r.inl && +r.inl !== (r.type === 'double' ? 2 : 1) ? ' · inL ×' + r.inl : ''}${r.room ? ' · ' + esc(r.room) : ''}`; }
 function custWins(custId) { return store.live().filter(r => r.custId === custId).sort((a, b) => a.createdAt - b.createdAt); }
 function viewCalc() {
   const wins = custWins(cur.custId), idx = wins.findIndex(r => r.id === cur.id);
@@ -93,13 +93,15 @@ function bindCalc() {
     cur[k] = el.type === 'checkbox' ? el.checked : ['w', 'h', 'qty'].includes(k) ? (+el.value || '') : el.value;
     if (['w', 'h', 'type', 'mat', 'mat2', 'motion'].includes(k)) cur.ov = {};
     if (k === 'type' && cur.type === 'double' && !cur.mat2) cur.mat2 = cur.mat;
+    if (k === 'type') cur.inl = '';
+    if (k === 'inl') cur.inl = +el.value;
     autosave();
     if (['type', 'mat', 'mat2'].includes(k)) render(); else out();
   });
   fv.addEventListener('input', e => { const k = e.target.dataset.k; if (['w', 'h', 'qty'].includes(k)) { cur[k] = +e.target.value || ''; out(); autosave(); } });
   $('f_cust').oninput = e => { cur.cust = e.target.value; store.records.filter(r => r.custId === cur.custId && r.id !== cur.id).forEach(r => { r.cust = cur.cust; store.upsert(r); }); autosave(); };
   $('f_date').onchange = e => { cur.date = e.target.value; autosave(); };
-  $('bNewWin').onclick = () => { if (valid(cur)) store.upsert(cur); const n = blank(cur.cust, cur.custId); ['type', 'mat', 'mat2', 'color', 'color2', 'motion', 'mag', 'date'].forEach(k => (n[k] = cur[k])); cur = n; render(); $('f_w')?.focus(); };
+  $('bNewWin').onclick = () => { if (valid(cur)) store.upsert(cur); const n = blank(cur.cust, cur.custId); ['type', 'mat', 'mat2', 'color', 'color2', 'inl', 'motion', 'mag', 'date'].forEach(k => (n[k] = cur[k])); cur = n; render(); $('f_w')?.focus(); };
   $('bNewCust').onclick = () => { if (valid(cur)) store.upsert(cur); cur = blank(); render(); $('f_cust')?.focus(); };
   $('bCost').onclick = () => { U.showCost = !U.showCost; saveUI(); out(); };
   $('withCost').onchange = e => { U.withCost = e.target.checked; saveUI(); };
@@ -125,7 +127,9 @@ function pdfCustomer(custId) {
 /* ---------- شغل اليوم ---------- */
 // كل الشبابيك اللي تاريخها = اليوم المختار، ملخص تقطيع مجمّع + PDF
 const dayOf = () => U.day || today();
-function dayWins(d) { return store.live().filter(r => r.date === d && valid(r)).sort((a, b) => a.createdAt - b.createdAt); }
+// done = اتقطع خلاص: بيتشال من شغل اليوم وأقصى استفادة ويفضل في السجل
+function dayWins(d, which = 'todo') { return store.live().filter(r => r.date === d && valid(r) && (which === 'all' || (which === 'done') === !!r.done)).sort((a, b) => a.createdAt - b.createdAt); }
+function setDone(ids, v) { ids.forEach(id => { const r = store.records.find(x => x.id === id); if (r) { r.done = v ? Date.now() : 0; store.upsert(r); } }); syncSoon(); render(); }
 function daySummary(wins, s) {
   const cut = new Map(), cords = new Map(), fab = new Map(); let area = 0, nW = 0, tot = 0;
   const addCut = (piece, size, n) => { const k = piece + '|' + r2(size); const o = cut.get(k) || { piece, size: r2(size), n: 0 }; o.n += n; cut.set(k, o); };
@@ -154,17 +158,19 @@ function summaryHTML(S) {
   ${S.fab.map(x => `<tr><td>${t(x.mat)}</td><td>${esc(x.color) || '—'}</td><td>${r2(x.a)}</td><td>${x.pl.join(' · ')}</td></tr>`).join('')}</tbody></table>`;
 }
 function winCard(r, i, c, withCost) {
-  return `<div class="card pw"><div class="ch"><b>${i + 1}) ${esc(r.cust || '—')}</b><span class="hint">${specs(r)}</span>${withCost === null ? '' : `<button class="btn sm" data-open="${r.id}">${t('open')}</button>`}</div>
+  return `<div class="card pw"><div class="ch"><b>${i + 1}) ${esc(r.cust || '—')}</b><span class="hint">${specs(r)}</span>${withCost === null ? '' : `<button class="btn sm" data-open="${r.id}">${t('open')}</button><button class="btn sm ${r.done ? '' : 'pri'}" data-done="${r.id}">${r.done ? t('undo') : t('doneB')}</button>`}</div>
   ${r.note ? `<p>${esc(r.note)}</p>` : ''}${table(r, c, false)}${withCost !== false ? `<h3>${t('cost')}</h3>${costHTML(r, c)}` : ''}</div>`;
 }
 function viewDay() {
-  const d = dayOf(), wins = dayWins(d), s = samples();
+  const d = dayOf(), wins = dayWins(d), done = dayWins(d, 'done'), s = samples();
+  const doneTot = done.reduce((a, r) => a + cost(r, calc(r, s), P()).total, 0);
   return `<section class="panel"><div class="row"><label class="sm">${t('date')}<input id="dayD" type="date" value="${esc(d)}"></label>
   <div class="btns"><button class="btn" id="dPrev">‹ ${t('prevDay')}</button><button class="btn" id="dToday">${t('todayB')}</button><button class="btn" id="dNext">${t('nextDay')} ›</button></div></div>
   ${wins.length ? `<h3>${t('dayWins')} (${wins.length})</h3>${wins.map((r, i) => winCard(r, i, calc(r, s), true)).join('')}
   <h2>${t('daySum')}</h2>${(S => summaryHTML(S) + `<h2>${t('dayTotal')}: ${r2(S.tot).toLocaleString()} ${t('cur')}</h2>`)(daySummary(wins, s))}
-  <div class="btns"><button class="btn pri" id="dPdf">${t('dayPdf')}</button><label class="chk"><input type="checkbox" id="dCost"${U.dayCost ? ' checked' : ''}> ${t('withCost')}</label></div>`
-  : `<p class="hint">${t('noDay')}</p>`}</section>`;
+  <div class="btns"><button class="btn pri" id="dPdf">${t('dayPdf')}</button><label class="chk"><input type="checkbox" id="dCost"${U.dayCost ? ' checked' : ''}> ${t('withCost')}</label><button class="btn" id="dAllDone">${t('allDone')}</button></div>`
+  : `<p class="hint">${done.length ? t('allDoneMsg') : t('noDay')}</p>`}
+  ${done.length ? `<details class="donebox"><summary>${t('doneList')} (${done.length}) · ${r2(doneTot).toLocaleString()} ${t('cur')}</summary>${done.map((r, i) => winCard(r, i, calc(r, s), true)).join('')}</details>` : ''}</section>`;
 }
 function shiftDay(n) { const x = new Date(dayOf() + 'T12:00:00'); x.setDate(x.getDate() + n); U.day = `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; saveUI(); render(); }
 function bindDay() {
@@ -173,6 +179,8 @@ function bindDay() {
   $('app').querySelectorAll('[data-open]').forEach(b => (b.onclick = () => { cur = store.records.find(r => r.id === b.dataset.open); U.view = 'calc'; U.cur = cur.id; saveUI(); render(); }));
   if ($('dCost')) $('dCost').onchange = e => { U.dayCost = e.target.checked; saveUI(); };
   if ($('dPdf')) $('dPdf').onclick = pdfDay;
+  $('app').querySelectorAll('[data-done]').forEach(b => (b.onclick = () => { const r = store.records.find(x => x.id === b.dataset.done); setDone([r.id], !r.done); }));
+  if ($('dAllDone')) $('dAllDone').onclick = () => confirmBox(t('allDoneQ'), () => setDone(dayWins(dayOf()).map(r => r.id), true));
 }
 function pdfDay() {
   const d = dayOf(), wins = dayWins(d), s = samples(); if (!wins.length) return;
@@ -215,13 +223,14 @@ function viewOpt() {
   return `<section class="panel"><div class="row"><label class="sm">${t('date')}<input id="dayD" type="date" value="${esc(d)}"></label>
   <div class="btns"><button class="btn" id="dPrev">‹ ${t('prevDay')}</button><button class="btn" id="dToday">${t('todayB')}</button><button class="btn" id="dNext">${t('nextDay')} ›</button></div></div>
   <div class="row">${f('barF', 'barF')}${f('barI', 'barI')}${f('kerf', 'kerf')}${f('trim', 'trim')}<label class="chk"><input type="checkbox" id="oPair"${o.pair ? ' checked' : ''}> ${t('pair')}</label></div>
-  ${plans.length ? optHTML(plans) + `<div class="btns"><button class="btn pri" id="oPdf">${t('pdf')}</button></div>` : `<p class="hint">${t('noDay')}</p>`}</section>`;
+  ${plans.length ? optHTML(plans) + `<div class="btns"><button class="btn pri" id="oPdf">${t('pdf')}</button><button class="btn" id="oDone">${t('allDone')}</button></div>` : `<p class="hint">${dayWins(d, 'done').length ? t('allDoneMsg') : t('noDay')}</p>`}</section>`;
 }
 function bindOpt() {
   $('dayD').onchange = e => { U.day = e.target.value; saveUI(); render(); };
   $('dPrev').onclick = () => shiftDay(-1); $('dNext').onclick = () => shiftDay(1); $('dToday').onclick = () => { U.day = ''; saveUI(); render(); };
   document.querySelectorAll('[data-o]').forEach(el => (el.onchange = () => { const v = Object.assign({}, store.prices?.values || {}); v.opt = Object.assign(OPT(), { [el.dataset.o]: +el.value || 0 }); store.prices = { values: v, updatedAt: Date.now() }; store.savePrices(); syncSoon(); setTimeout(render, 0); }));
   $('oPair').onchange = e => { const v = Object.assign({}, store.prices?.values || {}); v.opt = Object.assign(OPT(), { pair: e.target.checked }); store.prices = { values: v, updatedAt: Date.now() }; store.savePrices(); syncSoon(); setTimeout(render, 0); };
+  if ($('oDone')) $('oDone').onclick = () => confirmBox(t('allDoneQ'), () => setDone(dayWins(dayOf()).map(r => r.id), true));
   if ($('oPdf')) $('oPdf').onclick = () => { const d = dayOf(); printSheets(`<p>${t('date')}: ${esc(d)}</p>${optHTML(optPlans(d))}`, `${t('opt')} — ${esc(d)}`); };
 }
 /* ---------- السجل ---------- */
@@ -232,7 +241,7 @@ function histList() {
   const G = [...groups.values()].map(w => w.sort((a, b) => a.createdAt - b.createdAt)).filter(w => !q || w.some(r => `${r.cust} ${r.date} ${r.w}x${r.h} ${r.w}×${r.h} ${r.w} ${r.h} ${r.room} ${r.color || ''} ${r.color2 || ''}`.toLowerCase().includes(q)))
     .sort((a, b) => Math.max(...b.map(r => r.updatedAt || 0)) - Math.max(...a.map(r => r.updatedAt || 0)));
   $('hl').innerHTML = G.length ? G.slice(0, 200).map(w => `<div class="card"><div class="ch"><b>${esc(w[0].cust || '—')}</b><span class="hint">${esc(w[0].date)} · ${w.length} ${t('windows')}</span><button class="btn sm" data-pdf="${w[0].custId}">${t('pdf')}</button></div>
-    <div class="chips">${w.map(r => `<button class="btn sm" data-open="${r.id}">${r.w}×${r.h}${r.qty > 1 ? ' ×' + r.qty : ''} · ${t(r.type)}</button>`).join('')}</div></div>`).join('') : `<p class="hint">${t('empty')}</p>`;
+    <div class="chips">${w.map(r => `<button class="btn sm" data-open="${r.id}">${r.done ? '✓ ' : ''}${r.w}×${r.h}${r.qty > 1 ? ' ×' + r.qty : ''} · ${t(r.type)}</button>`).join('')}</div></div>`).join('') : `<p class="hint">${t('empty')}</p>`;
 }
 function bindHist() {
   $('q').oninput = e => { U.q = e.target.value; saveUI(); histList(); };

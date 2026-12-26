@@ -26,15 +26,15 @@ export function suggestCord(Wo, H, tc, samples) {
 
 // w = {type:'single'|'double', mat, mat2, motion:'mid'|'full', mag, w, h, qty, ov:{n,cord,pl}}
 export function calc(w, samples) {
-  const Wo = +w.w || 0, H = +w.h || 0, q = +w.qty || 1, two = w.type === 'double', sets = two ? 2 : 1, tc = tcode(w);
+  const Wo = +w.w || 0, H = +w.h || 0, q = +w.qty || 1, two = w.type === 'double', sets = two ? 2 : 1, inlN = +w.inl || sets, tc = tcode(w); // inlN: عدد أعواد inL في الشباك (1 أو 2)
   const sn = suggestN(H, tc, samples), n = Math.max(2, w.ov?.n || sn.n), av = H - 11;
   const sp = Math.floor(av / n * 10) / 10, N = n + 1, L = H - 6;
   const cd = suggestCord(Wo, H, tc, samples), base = ceil10(2 * (L + Wo + 10)), longLen = w.ov?.cord || base + cd;
   const pleats = m => { const all = Math.ceil(Wo / MATS[m].ps); return two && w.motion === 'mid' ? Math.ceil(all / 2) : all; };
   const pl = w.ov?.pl || pleats(w.mat), pl2 = two ? pleats(w.mat2 || w.mat) : null;
   return {
-    Wo, H, q, sets, n, nsrc: w.ov?.n ? 'edit' : sn.src, sp, N, av, over35: sp > 35,
-    rows: [['W', Wo - 2.5, 2 * q], ['L', L, 2 * q], ['inL', H - 8, sets * q], ['strip', H - 3, 2 * sets * q]],
+    Wo, H, q, sets, inlN, n, nsrc: w.ov?.n ? 'edit' : sn.src, sp, N, av, over35: sp > 35,
+    rows: [['W', Wo - 2.5, 2 * q], ['L', L, 2 * q], ['inL', H - 8, inlN * q], ['strip', H - 3, 2 * sets * q]],
     nLong: Math.floor(N / 2) * sets * q, nShort: (N % 2) * sets * q, longLen, shortLen: longLen / 2, cd, base, pl, pl2,
     area: Wo * H / 1e4 * q
   };
@@ -52,6 +52,6 @@ export function cost(w, c, P) {
   if (two && w.mag) add('mag', c.H / 100 * c.q, 'm', P.mag);              // المغناطيس على الارتفاع
   add('strip', c.H / 100 * c.q, 'm', P['strip' + k]);                      // الشريط على الارتفاع
   add('perim', 2 * (c.Wo + c.H) / 100 * c.q, 'm', P.perim);                // ألومنيوم المحيط من مقاس الشباك (بالهالك)
-  add('inl', c.H / 100 * c.sets * c.q, 'm', P.inl);                         // ألومنيوم inL
+  add('inl', c.H / 100 * (c.inlN || c.sets) * c.q, 'm', P.inl);                         // ألومنيوم inL
   return { lines, total: lines.reduce((a, l) => a + l.total, 0) };
 }
