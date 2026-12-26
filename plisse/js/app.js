@@ -3,7 +3,7 @@ import { calc, cost, PRICE_DEFAULTS, tcode } from './engine.js';
 import { HISTORY } from './history.js';
 import { store, uid } from './store.js';
 import { initSync, signIn, signOut, syncSoon, syncNow } from './sync-drive.js';
-import { draw2d, draw3d, FAB, FRAMES } from './viz.js';
+import { draw2d, draw3d } from './viz.js';
 import { printSheets } from './print.js';
 
 const $ = id => document.getElementById(id);
@@ -19,7 +19,7 @@ function samples() {
   const extra = store.live().filter(r => r.ov && Object.keys(r.ov).length && (r.updatedAt || 0) > since).map(r => { const c = calc(r, base); return [c.Wo, c.H, tcode(r), c.n, c.longLen - c.base]; });
   return base.concat(extra);
 }
-const blank = (cust = '', custId = uid()) => ({ id: uid(), custId, cust, date: today(), createdAt: Date.now(), type: 'single', mat: 'screen', mat2: 'screen', color: 'gray', color2: 'gray', frame: 'white', motion: 'mid', mag: false, w: '', h: '', qty: 1, room: '', note: '', ov: {} });
+const blank = (cust = '', custId = uid()) => ({ id: uid(), custId, cust, date: today(), createdAt: Date.now(), type: 'single', mat: 'screen', mat2: 'screen', motion: 'mid', mag: false, color: '', color2: '', w: '', h: '', qty: 1, room: '', note: '', ov: {} });
 let cur = store.records.find(r => r.id === U.cur && !r.deleted) || blank();
 const valid = r => +r.w > 0 && +r.h > 0;
 let saveT = null;
@@ -38,8 +38,8 @@ function form() {
   return `<div class="row">${num('w', 0.1)}${num('h', 0.1)}${num('qty', 1, ' class="sm"')}</div>
   <div class="row">${sel('type', ['single', 'double'], t('type'))}${sel('mat', mats, two ? t('s1') : t('mat'))}${two ? sel('mat2', mats, t('s2'), cur.mat2 || cur.mat) : ''}${two ? sel('motion', ['mid', 'full'], t('motion')) : ''}
   ${two ? `<label class="chk"><input type="checkbox" id="f_mag" data-k="mag"${cur.mag ? ' checked' : ''}> ${t('mag')}</label>` : ''}</div>
-  <div class="row">${sel('color', Object.keys(FAB[cur.mat]), two ? t('color') + ' · ' + t('s1') : t('color'))}${two ? sel('color2', Object.keys(FAB[cur.mat2 || cur.mat]), t('color2')) : ''}${sel('frame', Object.keys(FRAMES), t('frame'))}
-  <label>${t('room')}<input id="f_room" data-k="room" value="${esc(cur.room)}"></label><label>${t('note')}<input id="f_note" data-k="note" value="${esc(cur.note)}"></label></div>`;
+  <div class="row"><label>${two ? t('color') + ' · ' + t('s1') : t('color')}<input id="f_color" data-k="color" value="${esc(cur.color || '')}"></label>${two ? `<label>${t('color') + ' · ' + t('s2')}<input id="f_color2" data-k="color2" value="${esc(cur.color2 || '')}"></label>` : ''}</div>
+  <div class="row"><label>${t('room')}<input id="f_room" data-k="room" value="${esc(cur.room)}"></label><label>${t('note')}<input id="f_note" data-k="note" value="${esc(cur.note)}"></label></div>`;
 }
 function table(r, c, editable) {
   const inp = (f, v, src) => editable ? `<input class="ed${r.ov?.[f] ? ' chg' : ''}" data-f="${f}" type="number" value="${v}"> <span class="hint">${src}</span>` : v;
@@ -59,7 +59,7 @@ function costHTML(r, c) {
   return `<table class="cost"><tbody>${k.lines.map(l => `<tr><td>${t(l.key)}</td><td>${r2(l.qty)} ${t(l.unit)} × ${l.price}</td><td>${r2(l.total)}</td></tr>`).join('')}
   <tr class="tot"><td>${t('total')}</td><td></td><td>${r2(k.total).toLocaleString()} ${t('cur')}</td></tr></tbody></table>`;
 }
-function specs(r) { return `${t(r.type)} · ${t(r.mat)}${r.type === 'double' ? ' + ' + t(r.mat2 || r.mat) + ' · ' + t(r.motion) + (r.mag ? ' · ' + t('mag') : '') : ''} · ${r.w} × ${r.h} ${t('cm')}${r.qty > 1 ? ' × ' + r.qty : ''}${r.room ? ' · ' + esc(r.room) : ''}`; }
+function specs(r) { return `${t(r.type)} · ${t(r.mat)}${r.type === 'double' ? ' + ' + t(r.mat2 || r.mat) + ' · ' + t(r.motion) + (r.mag ? ' · ' + t('mag') : '') : ''} · ${r.w} × ${r.h} ${t('cm')}${r.qty > 1 ? ' × ' + r.qty : ''}${r.color ? ' · ' + t('color') + ': ' + esc(r.color) + (r.type === 'double' && r.color2 ? ' / ' + esc(r.color2) : '') : (r.type === 'double' && r.color2 ? ' · ' + t('color') + ': — / ' + esc(r.color2) : '')}${r.room ? ' · ' + esc(r.room) : ''}`; }
 function custWins(custId) { return store.live().filter(r => r.custId === custId).sort((a, b) => a.createdAt - b.createdAt); }
 function viewCalc() {
   const wins = custWins(cur.custId), idx = wins.findIndex(r => r.id === cur.id);
@@ -87,8 +87,6 @@ function bindCalc() {
     if (!k) return;
     cur[k] = el.type === 'checkbox' ? el.checked : ['w', 'h', 'qty'].includes(k) ? (+el.value || '') : el.value;
     if (['w', 'h', 'type', 'mat', 'mat2', 'motion'].includes(k)) cur.ov = {};
-    if (k === 'mat') cur.color = Object.keys(FAB[cur.mat])[0];
-    if (k === 'mat2') cur.color2 = Object.keys(FAB[cur.mat2])[0];
     if (k === 'type' && cur.type === 'double' && !cur.mat2) cur.mat2 = cur.mat;
     autosave();
     if (['type', 'mat', 'mat2'].includes(k)) render(); else out();
@@ -96,7 +94,7 @@ function bindCalc() {
   fv.addEventListener('input', e => { const k = e.target.dataset.k; if (['w', 'h', 'qty'].includes(k)) { cur[k] = +e.target.value || ''; out(); autosave(); } });
   $('f_cust').oninput = e => { cur.cust = e.target.value; store.records.filter(r => r.custId === cur.custId && r.id !== cur.id).forEach(r => { r.cust = cur.cust; store.upsert(r); }); autosave(); };
   $('f_date').onchange = e => { cur.date = e.target.value; autosave(); };
-  $('bNewWin').onclick = () => { if (valid(cur)) store.upsert(cur); const n = blank(cur.cust, cur.custId); ['type', 'mat', 'mat2', 'color', 'color2', 'frame', 'motion', 'mag', 'date'].forEach(k => (n[k] = cur[k])); cur = n; render(); $('f_w')?.focus(); };
+  $('bNewWin').onclick = () => { if (valid(cur)) store.upsert(cur); const n = blank(cur.cust, cur.custId); ['type', 'mat', 'mat2', 'color', 'color2', 'motion', 'mag', 'date'].forEach(k => (n[k] = cur[k])); cur = n; render(); $('f_w')?.focus(); };
   $('bNewCust').onclick = () => { if (valid(cur)) store.upsert(cur); cur = blank(); render(); $('f_cust')?.focus(); };
   $('bCost').onclick = () => { U.showCost = !U.showCost; saveUI(); out(); };
   $('withCost').onchange = e => { U.withCost = e.target.checked; saveUI(); };
@@ -124,7 +122,7 @@ function viewHist() { return `<section class="panel"><label>${t('search')}<input
 function histList() {
   const q = U.q.trim().toLowerCase(), groups = new Map();
   store.live().forEach(r => { if (!groups.has(r.custId)) groups.set(r.custId, []); groups.get(r.custId).push(r); });
-  const G = [...groups.values()].map(w => w.sort((a, b) => a.createdAt - b.createdAt)).filter(w => !q || w.some(r => `${r.cust} ${r.date} ${r.w}x${r.h} ${r.w}×${r.h} ${r.w} ${r.h} ${r.room}`.toLowerCase().includes(q)))
+  const G = [...groups.values()].map(w => w.sort((a, b) => a.createdAt - b.createdAt)).filter(w => !q || w.some(r => `${r.cust} ${r.date} ${r.w}x${r.h} ${r.w}×${r.h} ${r.w} ${r.h} ${r.room} ${r.color || ''} ${r.color2 || ''}`.toLowerCase().includes(q)))
     .sort((a, b) => Math.max(...b.map(r => r.updatedAt || 0)) - Math.max(...a.map(r => r.updatedAt || 0)));
   $('hl').innerHTML = G.length ? G.slice(0, 200).map(w => `<div class="card"><div class="ch"><b>${esc(w[0].cust || '—')}</b><span class="hint">${esc(w[0].date)} · ${w.length} ${t('windows')}</span><button class="btn sm" data-pdf="${w[0].custId}">${t('pdf')}</button></div>
     <div class="chips">${w.map(r => `<button class="btn sm" data-open="${r.id}">${r.w}×${r.h}${r.qty > 1 ? ' ×' + r.qty : ''} · ${t(r.type)}</button>`).join('')}</div></div>`).join('') : `<p class="hint">${t('empty')}</p>`;
