@@ -2,8 +2,8 @@ import { T, LANGS, RTL } from './i18n.js';
 import { calc, cost, PRICE_DEFAULTS, tcode } from './engine.js';
 import { HISTORY } from './history.js';
 import { store, uid } from './store.js';
-import { initSync, signIn, signOut, syncSoon, syncNow, reconnect, pending } from './sync-drive.js';
-const VER = 'v9';
+import { initSync, signIn, syncSoon, syncNow, pending, isLinked } from './sync-drive.js';
+const VER = 'v11';
 import { draw2d, draw3d } from './viz.js';
 import { printSheets } from './print.js';
 import { planBars, planPaired } from './optimize.js';
@@ -13,7 +13,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const r2 = x => Math.round(x * 100) / 100;
 const U = Object.assign({ lang: 'ar', view: 'calc', cur: null, showCost: false, mode: '2', A: 1, q: '', withCost: false, day: '', dayCost: true }, store.ui);
-delete U.signedIn; delete U.lastSync; // دول بتوع المزامنة، مش بتوع الشاشة
+delete U.signedIn; delete U.lastSync; delete U.sentAt; // دول بتوع المزامنة، مش بتوع الشاشة
 const t = k => T[U.lang][k] ?? T.ar[k] ?? k;
 const saveUI = () => { Object.assign(store.ui, U); store.saveUI(); };
 const P = () => Object.assign({}, PRICE_DEFAULTS, store.prices?.values || {});
@@ -189,16 +189,21 @@ function optPlans(d) {
   const wins = dayWins(d), s = samples(), o = OPT(), groups = new Map();
   wins.forEach((r, i) => { const k = colorKey(r); if (!groups.has(k)) groups.set(k, { name: (r.color || '').trim(), F: [], I: [] }); const g = groups.get(k), c = calc(r, s), tag = `${r.cust || '—'} #${i + 1}`;
     c.rows.forEach(([piece, len, n]) => { const list = piece === 'inL' ? g.I : piece === 'strip' ? null : g.F; if (list) for (let q = 0; q < n; q++) list.push({ len: r2(len), label: `${tag} ${piece}`, piece }); }); });
-  const run = (list, bar) => { const op = { bar, kerf: o.kerf, trim: o.trim }; const S = planBars(list, op); if (!o.pair) return S; const P = planPaired(list, op); if (P.count > S.count) { S.pairWorse = P.count; return S; } P.alone = S.count; return P; };
+  const run = (list, bar) => { const op = { bar, kerf: o.kerf, trim: o.trim }; const S = planBars(list, op); if (!o.pair) return S; const P = planPaired(list, op); P.alone = S.count; return P; };
   return [...groups.values()].map(g => ({ name: g.name, F: run(g.F, o.barF), I: run(g.I, o.barI), bf: o.barF, bi: o.barI }));
 }
 function rodHTML(P, bar, title) {
   if (!P.bars.length && !P.tooLong.length) return '';
-  return `<h3>${title}: ${P.count} ${t('rods')} · ${t('eff')} ${Math.round(P.eff * 100)}%</h3>
-  ${P.paired ? `<p class="hint">${t('pairNote')} ${P.alone} ${t('rods')}</p>` : ''}${P.pairWorse ? `<p class="hint">${t('pairWorse')} (${P.pairWorse} ${t('rods')})</p>` : ''}${P.tooLong.length ? `<p class="warn">${t('tooLong')}: ${P.tooLong.map(x => x.len).join(' · ')}</p>` : ''}
-  ${P.bars.map((b, j) => `<div class="rodw"><div class="hint">${t('rod')} ${j + 1}${b.x2 ? ` <b class="tag">×2 ${t('pairTag')}</b>` : ''} — ${t('restL')} <b>${b.rest}</b> ${t('cm')}</div>
-  <div class="rod">${b.cuts.map(c => `<i class="${c.piece}" style="width:${c.len / bar * 100}%" title="${esc(c.label)}">${c.len}</i>`).join('')}<i class="rest" style="width:${Math.max(0, b.rest) / bar * 100}%"></i></div>
-  <div class="hint">${b.cuts.map(c => `${c.len} (${esc(c.label)})`).join(' + ')}</div></div>`).join('')}`;
+  const one = (b, name) => `<div class="rodw${b.x2 ? ' x2' : ''}"><div class="hint"><b>${name}</b> — ${t('restL')} <b>${b.rest}</b> ${t('cm')}${b.x2 ? ` ${t('each')}` : ''}</div>
+  <div class="rod">${b.cuts.map(c => `<i class="${c.piece}" style="width:${c.len / bar * 100}%" title="${esc(c.label)}">${c.len}${b.x2 ? ' ×2' : ''}</i>`).join('')}<i class="rest" style="width:${Math.max(0, b.rest) / bar * 100}%"></i></div>
+  <div class="hint">${b.cuts.map(c => `${c.len}${b.x2 ? ' ×2' : ''} (${esc(c.label)})`).join(' + ')}</div></div>`;
+  const dbl = P.bars.filter(b => b.x2), sgl = P.bars.filter(b => !b.x2);
+  let k = 0, h = `<h3>${title}: ${P.count} ${t('rods')} · ${t('eff')} ${Math.round(P.eff * 100)}%</h3>`;
+  if (P.paired) h += `<p class="hint">${t('pairNote')} ${P.alone} ${t('rods')}${P.count > P.alone ? ` — <b class="warn">${t('pairMore')} ${P.count - P.alone}</b>` : ''}</p>`;
+  if (P.tooLong.length) h += `<p class="warn">${t('tooLong')}: ${P.tooLong.map(x => x.len).join(' · ')}</p>`;
+  if (dbl.length) h += `<div class="pairbox"><div class="pairhd">${t('pairHead')}</div>${dbl.map(b => { const a = ++k, z = ++k; return one(b, `${t('rod')} ${a} + ${z}`); }).join('')}</div>`;
+  if (sgl.length) h += (dbl.length ? `<div class="pairhd sgl">${t('singleHead')}</div>` : '') + sgl.map(b => one(b, `${t('rod')} ${++k}`)).join('');
+  return h;
 }
 function optHTML(plans) {
   return plans.map(g => `<div class="card pw"><h2>${t('color')}: ${esc(g.name) || t('noColor')}</h2>${rodHTML(g.F, g.bf, t('frameRod'))}${rodHTML(g.I, g.bi, t('inlRod'))}</div>`).join('')
@@ -254,19 +259,19 @@ function viewDev() {
   <table><tbody>${edits.map(r => `<tr><td>${esc(r.cust)}</td><td>${r.w}×${r.h}</td><td>${Object.entries(r.ov).map(([k, v]) => k + '=' + v).join(' ')}</td></tr>`).join('')}</tbody></table></section>`;
 }
 /* ---------- الهيكل ---------- */
-const STAT = { ok: 'syncOk', off: 'syncOff', syncing: 'syncing', err: 'syncErr', setup: 'setup', expired: 'syncExpired' };
+const STAT = { ok: 'syncOk', off: 'syncOff', syncing: 'syncing', err: 'syncErr', setup: 'setup', expired: 'syncExpired', badkey: 'badKey' };
 let syncState = 'off';
-function syncText(s) { const n = pending(); return t(STAT[s]) + (n && s !== 'ok' && s !== 'syncing' && s !== 'setup' && s !== 'off' ? ` · ${n} ${t('notSynced')}` : ''); }
-function status(s) { syncState = s; const e = $('sync'); if (e) { e.textContent = syncText(s); e.className = 'sync ' + s; } const b = $('bLogin'); if (b) b.textContent = s === 'off' || s === 'setup' ? t('login') : t('logout'); if (s === 'ok' && U.view !== 'calc') render(); }
+function syncText(s) { const n = pending(); return t(STAT[s]) + (n && s === 'err' ? ` · ${n} ${t('notSynced')}` : ''); }
+function status(s) { syncState = s; const e = $('sync'); if (e) { e.textContent = syncText(s); e.className = 'sync ' + s; } const b = $('bLogin'); if (b) b.hidden = isLinked(); if (s === 'ok' && arguments[1] && U.view !== 'calc') render(); }
 function render() {
   document.documentElement.lang = U.lang; document.documentElement.dir = RTL.includes(U.lang) ? 'rtl' : 'ltr';
   $('hdr').innerHTML = `<div><h1>${t('title')}</h1><span id="sync" class="sync ${syncState}">${syncText(syncState)}</span> <span class="hint">${VER}</span></div>
   <nav>${['calc', 'day', 'opt', 'hist', 'prices', 'dev'].map(v => `<button data-v="${v}" aria-pressed="${U.view === v}">${t(v)}</button>`).join('')}
-  <select id="lang">${Object.entries(LANGS).map(([k, l]) => opt(k, U.lang, l)).join('')}</select><button id="bLogin">${syncState === 'off' || syncState === 'setup' ? t('login') : t('logout')}</button></nav>`;
+  <select id="lang">${Object.entries(LANGS).map(([k, l]) => opt(k, U.lang, l)).join('')}</select><button id="bLogin"${isLinked() ? ' hidden' : ''}>${t('login')}</button></nav>`;
   $('hdr').querySelectorAll('[data-v]').forEach(b => (b.onclick = () => { if (U.view === 'calc' && b.dataset.v !== 'calc') { flush(); cur = blank(); U.cur = null; } U.view = b.dataset.v; saveUI(); render(); syncNow(); }));
   $('lang').onchange = e => { U.lang = e.target.value; saveUI(); render(); };
-  $('bLogin').onclick = () => (syncState === 'off' || syncState === 'setup' ? signIn() : signOut());
-  $('sync').onclick = () => (syncState === 'expired' ? reconnect() : syncNow());
+  $('bLogin').onclick = () => signIn();
+  $('sync').onclick = () => syncNow();
   const v = { calc: [viewCalc, bindCalc], day: [viewDay, bindDay], opt: [viewOpt, bindOpt], hist: [viewHist, bindHist], prices: [viewPrices, bindPrices], dev: [viewDev, () => {}] }[U.view] || [viewCalc, bindCalc];
   $('app').innerHTML = v[0](); v[1]();
 }

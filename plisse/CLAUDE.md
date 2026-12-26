@@ -22,3 +22,8 @@ Ignore maintenance ("صيانة") rows and the codes next to orders.
 
 ## Commands
 `node tests/engine.test.js` · `npx serve -l 8080 .` · `node ai/learn.js "<Drive>/Plissé"`
+
+## المزامنة (من v11)
+- مش بتستخدم تسجيل دخول جوجل. فيه Apps Script (apps-script/Code.gs) متنشر Web app "Execute as: Me" و"Anyone"، بيدمج الشبابيك في orders.json تحت قفل (LockService) فمفيش حاجة تضيع لو جهازين كتبوا مع بعض.
+- كل جهاز بيتربط مرة واحدة بلينك: <app>/#link=<web app url>|<KEY>. الـ KEY موجود في Code.gs بس، مش في الريبو العام.
+- js/config.js ملوش لازمة دلوقتي (كان للـ OAuth القديم).
