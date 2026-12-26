@@ -1,0 +1,173 @@
+import { T, LANGS, RTL } from './i18n.js';
+import { calc, cost, PRICE_DEFAULTS, tcode } from './engine.js';
+import { HISTORY } from './history.js';
+import { store, uid } from './store.js';
+import { initSync, signIn, signOut, syncSoon, syncNow } from './sync-drive.js';
+import { draw2d, draw3d, FAB, FRAMES } from './viz.js';
+import { printSheets } from './print.js';
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const r2 = x => Math.round(x * 100) / 100;
+const U = Object.assign({ lang: 'ar', view: 'calc', cur: null, showCost: false, mode: '2', A: 1, q: '', withCost: false }, store.ui);
+const t = k => T[U.lang][k] ?? T.ar[k] ?? k;
+const saveUI = () => { Object.assign(store.ui, U); store.saveUI(); };
+const P = () => Object.assign({}, PRICE_DEFAULTS, store.prices?.values || {});
+function samples() {
+  const base = store.expertise?.samples || HISTORY, since = store.expertise?.updatedAt || 0;
+  const extra = store.live().filter(r => r.ov && Object.keys(r.ov).length && (r.updatedAt || 0) > since).map(r => { const c = calc(r, base); return [c.Wo, c.H, tcode(r), c.n, c.longLen - c.base]; });
+  return base.concat(extra);
+}
+const blank = (cust = '', custId = uid()) => ({ id: uid(), custId, cust, date: today(), createdAt: Date.now(), type: 'single', mat: 'screen', mat2: 'screen', color: 'gray', color2: 'gray', frame: 'white', motion: 'mid', mag: false, w: '', h: '', qty: 1, room: '', note: '', ov: {} });
+let cur = store.records.find(r => r.id === U.cur && !r.deleted) || blank();
+const valid = r => +r.w > 0 && +r.h > 0;
+let saveT = null;
+function autosave() {
+  clearTimeout(saveT);
+  saveT = setTimeout(() => { if (!valid(cur) && !store.records.some(r => r.id === cur.id)) return; store.upsert(cur); U.cur = cur.id; saveUI(); flash(); syncSoon(); }, 600);
+}
+function flash() { const s = $('savedTag'); if (s) { s.hidden = false; clearTimeout(s._t); s._t = setTimeout(() => (s.hidden = true), 1500); } }
+
+/* ---------- الحساب ---------- */
+const opt = (v, c, l) => `<option value="${v}"${v === c ? ' selected' : ''}>${esc(l)}</option>`;
+const sel = (k, vals, lab, val) => `<label>${esc(lab)}<select id="f_${k}" data-k="${k}">${vals.map(v => opt(v, val ?? cur[k], t(v))).join('')}</select></label>`;
+const num = (k, st, sty = '') => `<label${sty}>${t(k)}<input id="f_${k}" data-k="${k}" type="number" inputmode="decimal" step="${st}" value="${esc(cur[k])}"></label>`;
+function form() {
+  const two = cur.type === 'double', mats = ['screen', 'cell', 'curtain', 'blackout'];
+  return `<div class="row">${num('w', 0.1)}${num('h', 0.1)}${num('qty', 1, ' class="sm"')}</div>
+  <div class="row">${sel('type', ['single', 'double'], t('type'))}${sel('mat', mats, two ? t('s1') : t('mat'))}${two ? sel('mat2', mats, t('s2'), cur.mat2 || cur.mat) : ''}${two ? sel('motion', ['mid', 'full'], t('motion')) : ''}
+  ${two ? `<label class="chk"><input type="checkbox" id="f_mag" data-k="mag"${cur.mag ? ' checked' : ''}> ${t('mag')}</label>` : ''}</div>
+  <div class="row">${sel('color', Object.keys(FAB[cur.mat]), two ? t('color') + ' · ' + t('s1') : t('color'))}${two ? sel('color2', Object.keys(FAB[cur.mat2 || cur.mat]), t('color2')) : ''}${sel('frame', Object.keys(FRAMES), t('frame'))}
+  <label>${t('room')}<input id="f_room" data-k="room" value="${esc(cur.room)}"></label><label>${t('note')}<input id="f_note" data-k="note" value="${esc(cur.note)}"></label></div>`;
+}
+function table(r, c, editable) {
+  const inp = (f, v, src) => editable ? `<input class="ed${r.ov?.[f] ? ' chg' : ''}" data-f="${f}" type="number" value="${v}"> <span class="hint">${src}</span>` : v;
+  const srcN = c.nsrc === 'exp' ? t('fromExp') : c.nsrc === 'edit' ? t('edited') : t('formula');
+  const srcC = r.ov?.cord ? t('edited') : c.cd ? `${t('fromExp')} (${c.cd > 0 ? '+' : ''}${c.cd})` : t('formula');
+  return `<table><thead><tr><th>${t('piece')}</th><th>${t('size')}</th><th>${t('count')}</th></tr></thead><tbody>
+  ${c.rows.map(x => `<tr><td>${x[0] === 'strip' ? t('strip') : x[0]}</td><td>${r2(x[1])}</td><td>${x[2]}</td></tr>`).join('')}
+  <tr><td>${t('cordL')}</td><td>${inp('cord', c.longLen, srcC)}</td><td>${c.nLong}</td></tr>
+  <tr><td>${t('cordS')}</td><td>${c.nShort ? c.shortLen : '—'}</td><td>${c.nShort}</td></tr>
+  <tr><td>${t('intervals')}</td><td>${inp('n', c.n, srcN)}</td><td>${c.N} ${t('holes')}</td></tr>
+  <tr><td>${t('spacing')}</td><td class="${c.over35 ? 'warn' : ''}">${c.sp}${c.over35 ? ' — ' + t('over35') : ''}</td><td></td></tr>
+  <tr><td>${t('pleats')}${r.type === 'double' ? ' · ' + t('s1') : ''}</td><td>${inp('pl', c.pl, '')}</td><td>1</td></tr>
+  ${c.pl2 ? `<tr><td>${t('pleats')} · ${t('s2')}</td><td>${c.pl2}</td><td>1</td></tr>` : ''}</tbody></table>`;
+}
+function costHTML(r, c) {
+  const k = cost(r, c, P());
+  return `<table class="cost"><tbody>${k.lines.map(l => `<tr><td>${t(l.key)}</td><td>${r2(l.qty)} ${t(l.unit)} × ${l.price}</td><td>${r2(l.total)}</td></tr>`).join('')}
+  <tr class="tot"><td>${t('total')}</td><td></td><td>${r2(k.total).toLocaleString()} ${t('cur')}</td></tr></tbody></table>`;
+}
+function specs(r) { return `${t(r.type)} · ${t(r.mat)}${r.type === 'double' ? ' + ' + t(r.mat2 || r.mat) + ' · ' + t(r.motion) + (r.mag ? ' · ' + t('mag') : '') : ''} · ${r.w} × ${r.h} ${t('cm')}${r.qty > 1 ? ' × ' + r.qty : ''}${r.room ? ' · ' + esc(r.room) : ''}`; }
+function custWins(custId) { return store.live().filter(r => r.custId === custId).sort((a, b) => a.createdAt - b.createdAt); }
+function viewCalc() {
+  const wins = custWins(cur.custId), idx = wins.findIndex(r => r.id === cur.id);
+  return `<section class="panel">
+  <div class="row"><label class="grow">${t('name')}<input id="f_cust" value="${esc(cur.cust)}"></label><label class="sm">${t('date')}<input id="f_date" type="date" value="${esc(cur.date)}"></label></div>
+  <p class="hint">${wins.length ? `${idx < 0 ? wins.length + 1 : idx + 1} / ${Math.max(wins.length, idx < 0 ? wins.length + 1 : wins.length)}` : ''} <span id="savedTag" class="tag" hidden>${t('saved')} ✓</span></p>
+  ${form()}
+  <div id="out"></div>
+  <div class="btns"><button class="btn pri" id="bNewWin">${t('newWin')}</button><button class="btn" id="bNewCust">${t('newCust')}</button><button class="btn" id="bCost">${t('showCost')}</button><button class="btn" id="bPdf">${t('pdf')}</button><label class="chk"><input type="checkbox" id="withCost"${U.withCost ? ' checked' : ''}> ${t('withCost')}</label><button class="btn danger" id="bDel">${t('del')}</button></div>
+  <details id="drawBox"${U.drawOpen ? ' open' : ''}><summary>${t('draw')}</summary><div class="tabs"><button class="btn${U.mode === '2' ? ' pri' : ''}" id="m2">${t('v2')}</button><button class="btn${U.mode === '3' ? ' pri' : ''}" id="m3">${t('v3')}</button></div>
+  <div class="stage"><svg id="svg2d"${U.mode === '3' ? ' hidden' : ''}></svg><canvas id="c3d"${U.mode === '2' ? ' hidden' : ''}></canvas></div><div class="slid">${t('openClose')}<input type="range" id="openA" min="0" max="1" step="0.01" value="${U.A}"></div></details>
+  </section>`;
+}
+function out() {
+  if (!valid(cur)) { $('out').innerHTML = ''; return; }
+  const c = calc(cur, samples());
+  $('out').innerHTML = `<h3>${t('cutSheet')}</h3>${table(cur, c, true)}${U.showCost ? `<h3>${t('cost')}</h3>${costHTML(cur, c)}` : ''}`;
+  if ($('drawBox').open) U.mode === '2' ? draw2d($('svg2d'), cur, c, U.A, t('cm')) : draw3d($('c3d'), cur, c, U.A);
+}
+function bindCalc() {
+  const fv = document.querySelector('.panel');
+  fv.addEventListener('change', e => {
+    const el = e.target, k = el.dataset.k, f = el.dataset.f;
+    if (f) { cur.ov = cur.ov || {}; const c0 = calc({ ...cur, ov: {} }, samples()), def = { cord: c0.longLen, n: c0.n, pl: c0.pl }[f], v = +el.value; if (v && v !== def) cur.ov[f] = v; else delete cur.ov[f]; autosave(); out(); return; }
+    if (!k) return;
+    cur[k] = el.type === 'checkbox' ? el.checked : ['w', 'h', 'qty'].includes(k) ? (+el.value || '') : el.value;
+    if (['w', 'h', 'type', 'mat', 'mat2', 'motion'].includes(k)) cur.ov = {};
+    if (k === 'mat') cur.color = Object.keys(FAB[cur.mat])[0];
+    if (k === 'mat2') cur.color2 = Object.keys(FAB[cur.mat2])[0];
+    if (k === 'type' && cur.type === 'double' && !cur.mat2) cur.mat2 = cur.mat;
+    autosave();
+    if (['type', 'mat', 'mat2'].includes(k)) render(); else out();
+  });
+  fv.addEventListener('input', e => { const k = e.target.dataset.k; if (['w', 'h', 'qty'].includes(k)) { cur[k] = +e.target.value || ''; out(); autosave(); } });
+  $('f_cust').oninput = e => { cur.cust = e.target.value; store.records.filter(r => r.custId === cur.custId && r.id !== cur.id).forEach(r => { r.cust = cur.cust; store.upsert(r); }); autosave(); };
+  $('f_date').onchange = e => { cur.date = e.target.value; autosave(); };
+  $('bNewWin').onclick = () => { if (valid(cur)) store.upsert(cur); const n = blank(cur.cust, cur.custId); ['type', 'mat', 'mat2', 'color', 'color2', 'frame', 'motion', 'mag', 'date'].forEach(k => (n[k] = cur[k])); cur = n; render(); $('f_w')?.focus(); };
+  $('bNewCust').onclick = () => { if (valid(cur)) store.upsert(cur); cur = blank(); render(); $('f_cust')?.focus(); };
+  $('bCost').onclick = () => { U.showCost = !U.showCost; saveUI(); out(); };
+  $('withCost').onchange = e => { U.withCost = e.target.checked; saveUI(); };
+  $('bPdf').onclick = () => { if (valid(cur)) store.upsert(cur); pdfCustomer(cur.custId); };
+  $('bDel').onclick = () => confirmBox(t('confirmDel'), () => { cur.deleted = true; store.upsert(cur); syncSoon(); const w = custWins(cur.custId); cur = w[w.length - 1] || blank(); render(); });
+  $('drawBox').ontoggle = () => { U.drawOpen = $('drawBox').open; saveUI(); out(); };
+  $('m2').onclick = () => { U.mode = '2'; saveUI(); render(); }; $('m3').onclick = () => { U.mode = '3'; saveUI(); render(); };
+  $('openA').oninput = e => { U.A = +e.target.value; out(); };
+  out();
+}
+function confirmBox(msg, yes) {
+  const d = document.createElement('div'); d.className = 'modal';
+  d.innerHTML = `<div class="card"><p>${esc(msg)}</p><button class="btn danger" id="cy">${t('yes')}</button> <button class="btn" id="cn">${t('no')}</button></div>`;
+  document.body.append(d); d.querySelector('#cn').onclick = () => d.remove(); d.querySelector('#cy').onclick = () => { d.remove(); yes(); };
+}
+/* ---------- PDF ---------- */
+function pdfCustomer(custId) {
+  const wins = custWins(custId); if (!wins.length) return; const s = samples();
+  let tot = 0;
+  const html = wins.map((r, i) => { const c = calc(r, s); const k = cost(r, c, P()); tot += k.total; return `<div class="pw"><h2>${i + 1}) ${specs(r)}</h2>${r.note ? `<p>${esc(r.note)}</p>` : ''}${table(r, c, false)}${U.withCost ? costHTML(r, c) : ''}</div>`; }).join('');
+  printSheets(`<p>${t('date')}: ${esc(wins[0].date)} · ${wins.length} ${t('windows')}</p>${html}${U.withCost ? `<h2>${t('total')}: ${r2(tot).toLocaleString()} ${t('cur')}</h2>` : ''}`, esc(wins[0].cust || '—'));
+}
+/* ---------- السجل ---------- */
+function viewHist() { return `<section class="panel"><label>${t('search')}<input id="q" value="${esc(U.q)}"></label><div id="hl"></div></section>`; }
+function histList() {
+  const q = U.q.trim().toLowerCase(), groups = new Map();
+  store.live().forEach(r => { if (!groups.has(r.custId)) groups.set(r.custId, []); groups.get(r.custId).push(r); });
+  const G = [...groups.values()].map(w => w.sort((a, b) => a.createdAt - b.createdAt)).filter(w => !q || w.some(r => `${r.cust} ${r.date} ${r.w}x${r.h} ${r.w}×${r.h} ${r.w} ${r.h} ${r.room}`.toLowerCase().includes(q)))
+    .sort((a, b) => Math.max(...b.map(r => r.updatedAt || 0)) - Math.max(...a.map(r => r.updatedAt || 0)));
+  $('hl').innerHTML = G.length ? G.slice(0, 200).map(w => `<div class="card"><div class="ch"><b>${esc(w[0].cust || '—')}</b><span class="hint">${esc(w[0].date)} · ${w.length} ${t('windows')}</span><button class="btn sm" data-pdf="${w[0].custId}">${t('pdf')}</button></div>
+    <div class="chips">${w.map(r => `<button class="btn sm" data-open="${r.id}">${r.w}×${r.h}${r.qty > 1 ? ' ×' + r.qty : ''} · ${t(r.type)}</button>`).join('')}</div></div>`).join('') : `<p class="hint">${t('empty')}</p>`;
+}
+function bindHist() {
+  $('q').oninput = e => { U.q = e.target.value; saveUI(); histList(); };
+  $('hl').onclick = e => { const o = e.target.closest('[data-open]'), p = e.target.closest('[data-pdf]');
+    if (o) { cur = store.records.find(r => r.id === o.dataset.open); U.view = 'calc'; U.cur = cur.id; saveUI(); render(); }
+    if (p) pdfCustomer(p.dataset.pdf); };
+  histList();
+}
+/* ---------- الأسعار ---------- */
+const PK = ['screen', 'cell', 'curtain', 'blackout', 'kit1', 'kit2', 'strip1', 'strip2', 'cordm', 'perim', 'inl', 'mag'];
+const PL = { cordm: 'cordP', perim: 'perimP', inl: 'inlP', mag: 'magP' };
+function viewPrices() { const p = P(); return `<section class="panel"><h2>${t('prices')}</h2><div class="row">${PK.map(k => `<label>${t(PL[k] || k)}<input type="number" step="0.01" data-p="${k}" value="${p[k]}"></label>`).join('')}</div><p class="hint">${t('pricesNote')}</p></section>`; }
+function bindPrices() { document.querySelectorAll('[data-p]').forEach(el => (el.onchange = () => { const v = P(); v[el.dataset.p] = +el.value || 0; store.prices = { values: v, updatedAt: Date.now() }; store.savePrices(); syncSoon(); })); }
+/* ---------- المطور ---------- */
+function viewDev() {
+  const s = samples(), ex = store.expertise, bands = [[60, 100], [100, 130], [130, 180], [180, 200], [200, 206], [206, 215], [215, 300]];
+  const br = bands.map(([a, b]) => { const r = s.filter(x => x[1] >= a && x[1] < b); if (!r.length) return ''; const c = {}; r.forEach(x => (c[x[3]] = (c[x[3]] || 0) + 1)); const [n, k] = Object.entries(c).sort((p, q) => q[1] - p[1])[0]; const p = Math.round(k / r.length * 100);
+    return `<tr><td dir="ltr">${a}–${b}</td><td>${n}</td><td class="bar"><i style="width:${p}%"></i></td><td>${p}% · ${r.length}</td></tr>`; }).join('');
+  const p10 = Math.round(s.filter(x => x[4] > 0).length / s.length * 100), m10 = Math.round(s.filter(x => x[4] < 0).length / s.length * 100);
+  const edits = store.live().filter(r => r.ov && Object.keys(r.ov).length).slice(-20).reverse();
+  return `<section class="panel"><h2>${t('learned')}</h2><div class="sum"><span><b>${s.length}</b>${t('samples')}</span><span><b>${edits.length}</b>${t('edited')}</span></div>
+  <p class="hint">${t('aiFile')}: ${ex ? `${t('aiDate')} ${new Date(ex.updatedAt).toLocaleString()}` : t('aiNone')}</p>
+  <h3>${t('bands')}</h3><table><tbody>${br}</tbody></table><h3>${t('cordStats')}</h3><p>+10: ${p10}% · −10: ${m10}% · ${t('formula')}: ${100 - p10 - m10}%</p>
+  <table><tbody>${edits.map(r => `<tr><td>${esc(r.cust)}</td><td>${r.w}×${r.h}</td><td>${Object.entries(r.ov).map(([k, v]) => k + '=' + v).join(' ')}</td></tr>`).join('')}</tbody></table></section>`;
+}
+/* ---------- الهيكل ---------- */
+const STAT = { ok: 'syncOk', off: 'syncOff', syncing: 'syncing', err: 'syncErr', setup: 'setup' };
+let syncState = 'off';
+function status(s) { syncState = s; const e = $('sync'); if (e) { e.textContent = t(STAT[s]); e.className = 'sync ' + s; } const b = $('bLogin'); if (b) b.textContent = s === 'off' || s === 'setup' ? t('login') : t('logout'); if (s === 'ok' && U.view !== 'calc') render(); }
+function render() {
+  document.documentElement.lang = U.lang; document.documentElement.dir = RTL.includes(U.lang) ? 'rtl' : 'ltr';
+  $('hdr').innerHTML = `<div><h1>${t('title')}</h1><span id="sync" class="sync ${syncState}">${t(STAT[syncState])}</span></div>
+  <nav>${['calc', 'hist', 'prices', 'dev'].map(v => `<button data-v="${v}" aria-pressed="${U.view === v}">${t(v)}</button>`).join('')}
+  <select id="lang">${Object.entries(LANGS).map(([k, l]) => opt(k, U.lang, l)).join('')}</select><button id="bLogin">${syncState === 'off' || syncState === 'setup' ? t('login') : t('logout')}</button></nav>`;
+  $('hdr').querySelectorAll('[data-v]').forEach(b => (b.onclick = () => { U.view = b.dataset.v; saveUI(); render(); }));
+  $('lang').onchange = e => { U.lang = e.target.value; saveUI(); render(); };
+  $('bLogin').onclick = () => (syncState === 'off' || syncState === 'setup' ? signIn() : signOut());
+  const v = { calc: [viewCalc, bindCalc], hist: [viewHist, bindHist], prices: [viewPrices, bindPrices], dev: [viewDev, () => {}] }[U.view] || [viewCalc, bindCalc];
+  $('app').innerHTML = v[0](); v[1]();
+}
+render();
+initSync(status);
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js');
