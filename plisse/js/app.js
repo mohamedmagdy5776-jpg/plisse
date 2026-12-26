@@ -10,7 +10,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const r2 = x => Math.round(x * 100) / 100;
-const U = Object.assign({ lang: 'ar', view: 'calc', cur: null, showCost: false, mode: '2', A: 1, q: '', withCost: false, day: '' }, store.ui);
+const U = Object.assign({ lang: 'ar', view: 'calc', cur: null, showCost: false, mode: '2', A: 1, q: '', withCost: false, day: '', dayCost: true }, store.ui);
 const t = k => T[U.lang][k] ?? T.ar[k] ?? k;
 const saveUI = () => { Object.assign(store.ui, U); store.saveUI(); };
 const P = () => Object.assign({}, PRICE_DEFAULTS, store.prices?.values || {});
@@ -20,13 +20,15 @@ function samples() {
   return base.concat(extra);
 }
 const blank = (cust = '', custId = uid()) => ({ id: uid(), custId, cust, date: today(), createdAt: Date.now(), type: 'single', mat: 'screen', mat2: 'screen', motion: 'mid', mag: false, color: '', color2: '', w: '', h: '', qty: 1, room: '', note: '', ov: {} });
-let cur = store.records.find(r => r.id === U.cur && !r.deleted) || blank();
+let cur = blank(); // الحساب بيفتح فاضي دايمًا؛ الشبابيك اللي اتدخلت في السجل وشغل اليوم
 const valid = r => +r.w > 0 && +r.h > 0;
 let saveT = null;
 function autosave() {
   clearTimeout(saveT);
   saveT = setTimeout(() => { if (!valid(cur) && !store.records.some(r => r.id === cur.id)) return; store.upsert(cur); U.cur = cur.id; saveUI(); flash(); syncSoon(); }, 600);
 }
+function flush() { clearTimeout(saveT); if (valid(cur) || store.records.some(r => r.id === cur.id)) { store.upsert(cur); syncSoon(); } }
+addEventListener('pagehide', flush);
 function flash() { const s = $('savedTag'); if (s) { s.hidden = false; clearTimeout(s._t); s._t = setTimeout(() => (s.hidden = true), 1500); } }
 
 /* ---------- الحساب ---------- */
@@ -148,15 +150,17 @@ function summaryHTML(S) {
   <h3>${t('fabric')}</h3><table><thead><tr><th>${t('mat')}</th><th>${t('color')}</th><th>${t('m2')}</th><th>${t('pleats')}</th></tr></thead><tbody>
   ${S.fab.map(x => `<tr><td>${t(x.mat)}</td><td>${esc(x.color) || '—'}</td><td>${r2(x.a)}</td><td>${x.pl.join(' · ')}</td></tr>`).join('')}</tbody></table>`;
 }
+function winCard(r, i, c, withCost) {
+  return `<div class="card pw"><div class="ch"><b>${i + 1}) ${esc(r.cust || '—')}</b><span class="hint">${specs(r)}</span>${withCost === null ? '' : `<button class="btn sm" data-open="${r.id}">${t('open')}</button>`}</div>
+  ${r.note ? `<p>${esc(r.note)}</p>` : ''}${table(r, c, false)}${withCost !== false ? `<h3>${t('cost')}</h3>${costHTML(r, c)}` : ''}</div>`;
+}
 function viewDay() {
   const d = dayOf(), wins = dayWins(d), s = samples();
-  const byCust = new Map(); wins.forEach(r => { if (!byCust.has(r.custId)) byCust.set(r.custId, []); byCust.get(r.custId).push(r); });
   return `<section class="panel"><div class="row"><label class="sm">${t('date')}<input id="dayD" type="date" value="${esc(d)}"></label>
   <div class="btns"><button class="btn" id="dPrev">‹ ${t('prevDay')}</button><button class="btn" id="dToday">${t('todayB')}</button><button class="btn" id="dNext">${t('nextDay')} ›</button></div></div>
-  ${wins.length ? `${summaryHTML(daySummary(wins, s))}
-  <h3>${t('dayWins')}</h3>${[...byCust.values()].map(w => `<div class="card"><div class="ch"><b>${esc(w[0].cust || '—')}</b><span class="hint">${w.length} ${t('windows')}</span></div>
-  <div class="chips">${w.map(r => `<button class="btn sm" data-open="${r.id}">${r.w}×${r.h}${r.qty > 1 ? ' ×' + r.qty : ''} · ${t(r.type)} · ${t(r.mat)}${r.type === 'double' ? '+' + t(r.mat2 || r.mat) : ''}${r.color ? ' · ' + esc(r.color) : ''}</button>`).join('')}</div></div>`).join('')}
-  <div class="btns"><button class="btn pri" id="dPdf">${t('dayPdf')}</button><label class="chk"><input type="checkbox" id="dCost"${U.withCost ? ' checked' : ''}> ${t('withCost')}</label></div>`
+  ${wins.length ? `<h3>${t('dayWins')} (${wins.length})</h3>${wins.map((r, i) => winCard(r, i, calc(r, s), true)).join('')}
+  <h2>${t('daySum')}</h2>${(S => summaryHTML(S) + `<h2>${t('dayTotal')}: ${r2(S.tot).toLocaleString()} ${t('cur')}</h2>`)(daySummary(wins, s))}
+  <div class="btns"><button class="btn pri" id="dPdf">${t('dayPdf')}</button><label class="chk"><input type="checkbox" id="dCost"${U.dayCost ? ' checked' : ''}> ${t('withCost')}</label></div>`
   : `<p class="hint">${t('noDay')}</p>`}</section>`;
 }
 function shiftDay(n) { const x = new Date(dayOf() + 'T12:00:00'); x.setDate(x.getDate() + n); U.day = `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; saveUI(); render(); }
@@ -164,14 +168,14 @@ function bindDay() {
   $('dayD').onchange = e => { U.day = e.target.value; saveUI(); render(); };
   $('dPrev').onclick = () => shiftDay(-1); $('dNext').onclick = () => shiftDay(1); $('dToday').onclick = () => { U.day = ''; saveUI(); render(); };
   $('app').querySelectorAll('[data-open]').forEach(b => (b.onclick = () => { cur = store.records.find(r => r.id === b.dataset.open); U.view = 'calc'; U.cur = cur.id; saveUI(); render(); }));
-  if ($('dCost')) $('dCost').onchange = e => { U.withCost = e.target.checked; saveUI(); };
+  if ($('dCost')) $('dCost').onchange = e => { U.dayCost = e.target.checked; saveUI(); };
   if ($('dPdf')) $('dPdf').onclick = pdfDay;
 }
 function pdfDay() {
   const d = dayOf(), wins = dayWins(d), s = samples(); if (!wins.length) return;
-  const S = daySummary(wins, s);
-  const det = wins.map((r, i) => { const c = calc(r, s); return `<div class="pw"><h2>${i + 1}) ${esc(r.cust || '—')} — ${specs(r)}</h2>${r.note ? `<p>${esc(r.note)}</p>` : ''}${table(r, c, false)}${U.withCost ? costHTML(r, c) : ''}</div>`; }).join('');
-  printSheets(`<p>${t('date')}: ${esc(d)}</p>${summaryHTML(S)}${U.withCost ? `<h2>${t('total')}: ${r2(S.tot).toLocaleString()} ${t('cur')}</h2>` : ''}<h2 class="pb">${t('dayWins')}</h2>${det}`, t('day'));
+  const S = daySummary(wins, s), wc = U.dayCost;
+  const det = wins.map((r, i) => winCard(r, i, calc(r, s), wc ? undefined : false).replace(/<button[^>]*data-open[^>]*>.*?<\/button>/, '')).join('');
+  printSheets(`<p>${t('date')}: ${esc(d)} · ${S.nW} ${t('windows')}</p>${det}<h2 class="pb">${t('daySum')}</h2>${summaryHTML(S)}${wc ? `<h2>${t('dayTotal')}: ${r2(S.tot).toLocaleString()} ${t('cur')}</h2>` : ''}`, `${t('day')} — ${esc(d)}`);
 }
 /* ---------- السجل ---------- */
 function viewHist() { return `<section class="panel"><label>${t('search')}<input id="q" value="${esc(U.q)}"></label><div id="hl"></div></section>`; }
@@ -216,7 +220,7 @@ function render() {
   $('hdr').innerHTML = `<div><h1>${t('title')}</h1><span id="sync" class="sync ${syncState}">${t(STAT[syncState])}</span></div>
   <nav>${['calc', 'day', 'hist', 'prices', 'dev'].map(v => `<button data-v="${v}" aria-pressed="${U.view === v}">${t(v)}</button>`).join('')}
   <select id="lang">${Object.entries(LANGS).map(([k, l]) => opt(k, U.lang, l)).join('')}</select><button id="bLogin">${syncState === 'off' || syncState === 'setup' ? t('login') : t('logout')}</button></nav>`;
-  $('hdr').querySelectorAll('[data-v]').forEach(b => (b.onclick = () => { U.view = b.dataset.v; saveUI(); render(); }));
+  $('hdr').querySelectorAll('[data-v]').forEach(b => (b.onclick = () => { if (U.view === 'calc' && b.dataset.v !== 'calc') { flush(); cur = blank(); U.cur = null; } U.view = b.dataset.v; saveUI(); render(); }));
   $('lang').onchange = e => { U.lang = e.target.value; saveUI(); render(); };
   $('bLogin').onclick = () => (syncState === 'off' || syncState === 'setup' ? signIn() : signOut());
   const v = { calc: [viewCalc, bindCalc], day: [viewDay, bindDay], hist: [viewHist, bindHist], prices: [viewPrices, bindPrices], dev: [viewDev, () => {}] }[U.view] || [viewCalc, bindCalc];
