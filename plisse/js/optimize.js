@@ -1,0 +1,73 @@
+// أقصى استفادة: ترتيب تقطيع القطع على أعواد الألومنيوم بأقل هالك
+// العود: طول L، بيتشال من أوله trim ومن آخره trim، وكل قطعة بتاكل kerf من المنشار
+// pieces = [{len, label}] → bars = [{cuts:[piece], used, rest}]
+const U = 10; // بنحسب بالمللي عشان الدقة
+export function planBars(pieces, { bar = 650, kerf = 0.5, trim = 2 } = {}) {
+  const cap = Math.round((bar - 2 * trim + kerf) * U), k = Math.round(kerf * U);
+  const items = pieces.map((p, i) => ({ ...p, i, w: Math.round(p.len * U) + k }));
+  const tooLong = items.filter(x => x.w > cap), rest = items.filter(x => x.w <= cap);
+  const a = bestFill(rest, cap), b = ffd(rest, cap);
+  let pick = (b.length < a.length || (b.length === a.length && maxRest(b, cap) > maxRest(a, cap))) ? b : a;
+  const lb = Math.ceil(rest.reduce((t, x) => t + x.w, 0) / cap);
+  for (let kk = lb; kk < pick.length; kk++) { const ex = exact(rest, cap, kk); if (ex) { pick = ex; break; } }
+  const bars = pick.map(g => {
+    const cuts = g.sort((x, y) => y.len - x.len).map(({ w, i, ...p }) => p);
+    const used = cuts.reduce((s, c) => s + c.len, 0), kerfs = cuts.length * kerf;
+    return { cuts, used: r1(used), waste: r1(bar - used), rest: r1(bar - 2 * trim - used - kerfs + kerf) };
+  }).sort((x, y) => x.rest - y.rest);
+  const total = bars.length * bar, used = bars.reduce((s, b) => s + b.used, 0);
+  return { bars, tooLong: tooLong.map(({ w, i, ...p }) => p), count: bars.length, eff: total ? used / total : 0 };
+}
+const r1 = x => Math.round(x * 10) / 10;
+const maxRest = (G, cap) => Math.max(0, ...G.map(g => cap - g.reduce((s, x) => s + x.w, 0)));
+// First Fit Decreasing
+function ffd(items, cap) {
+  const G = [], left = [];
+  [...items].sort((a, b) => b.w - a.w).forEach(x => { const j = left.findIndex(l => l >= x.w); if (j < 0) { G.push([x]); left.push(cap - x.w); } else { G[j].push(x); left[j] -= x.w; } });
+  return G;
+}
+// كل عود: أحسن مجموعة قطع تملاه لآخره (subset-sum)، وبعدين اللي بعده
+function bestFill(items, cap) {
+  let left = [...items].sort((a, b) => b.w - a.w); const G = [];
+  while (left.length) {
+    const n = left.length, reach = new Int32Array(cap + 1).fill(-1); reach[0] = n; // reach[s] = آخر قطعة وصلت للمجموع s
+    const from = new Int32Array(cap + 1).fill(-1);
+    for (let j = 0; j < n; j++) { const w = left[j].w; for (let s = cap; s >= w; s--) if (reach[s] < 0 && reach[s - w] >= 0) { reach[s] = j; from[s] = s - w; } }
+    let s = cap; while (s > 0 && reach[s] < 0) s--;
+    const take = new Set(); for (let t = s; t > 0; t = from[t]) take.add(reach[t]);
+    if (!take.size) take.add(0);
+    G.push(left.filter((_, j) => take.has(j))); left = left.filter((_, j) => !take.has(j));
+  }
+  return G;
+}
+
+// بحث كامل: هل القطع تدخل في k أعواد؟ (بحد أقصى للمحاولات عشان مايهنجش)
+function exact(items, cap, k, limit = 300000) {
+  const it = [...items].sort((a, b) => b.w - a.w), load = new Array(k).fill(0), who = new Array(it.length);
+  let steps = 0;
+  const go = j => {
+    if (j === it.length) return true; if (++steps > limit) return null;
+    const seen = new Set();
+    for (let b = 0; b < k; b++) {
+      if (seen.has(load[b]) || load[b] + it[j].w > cap) continue; seen.add(load[b]);
+      load[b] += it[j].w; who[j] = b; const r = go(j + 1); load[b] -= it[j].w;
+      if (r) return true; if (r === null) return null;
+    }
+    return false;
+  };
+  if (!go(0)) return null;
+  const G = [...Array(k)].map(() => []); it.forEach((x, j) => G[who[j]].push(x));
+  return G.filter(g => g.length);
+}
+
+// عودين مع بعض: القطع اللي ليها توأم بنفس الطول بتتقسم نصين متطابقين؛
+// النص بيترتب على أعواد وكل عود منهم بيتقطع ×2 (عودين فوق بعض). القطع الفردية بتتقطع لوحدها.
+export function planPaired(pieces, opts) {
+  const by = new Map(); pieces.forEach(p => { const k = String(p.len); if (!by.has(k)) by.set(k, []); by.get(k).push(p); });
+  const half = [], single = [];
+  by.forEach(list => { for (let i = 0; i + 1 < list.length; i += 2) half.push({ ...list[i], label: list[i].label === list[i + 1].label ? list[i].label : `${list[i].label} / ${list[i + 1].label}` }); if (list.length % 2) single.push(list[list.length - 1]); });
+  const A = planBars(half, opts), B = planBars(single, opts);
+  const bars = A.bars.map(b => ({ ...b, x2: true })).concat(B.bars);
+  const count = A.count * 2 + B.count, bar = opts.bar || 650, used = pieces.reduce((s, p) => s + p.len, 0) - B.tooLong.reduce((s, p) => s + p.len, 0) - A.tooLong.reduce((s, p) => s + 2 * p.len, 0);
+  return { bars, tooLong: A.tooLong.concat(A.tooLong, B.tooLong), count, eff: count ? used / (count * bar) : 0, paired: true };
+}

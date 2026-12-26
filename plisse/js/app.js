@@ -5,6 +5,7 @@ import { store, uid } from './store.js';
 import { initSync, signIn, signOut, syncSoon, syncNow } from './sync-drive.js';
 import { draw2d, draw3d } from './viz.js';
 import { printSheets } from './print.js';
+import { planBars, planPaired } from './optimize.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -177,6 +178,45 @@ function pdfDay() {
   const det = wins.map((r, i) => winCard(r, i, calc(r, s), wc ? undefined : false).replace(/<button[^>]*data-open[^>]*>.*?<\/button>/, '')).join('');
   printSheets(`<p>${t('date')}: ${esc(d)} · ${S.nW} ${t('windows')}</p>${det}<h2 class="pb">${t('daySum')}</h2>${summaryHTML(S)}${wc ? `<h2>${t('dayTotal')}: ${r2(S.tot).toLocaleString()} ${t('cur')}</h2>` : ''}`, `${t('day')} — ${esc(d)}`);
 }
+/* ---------- أقصى استفادة ---------- */
+// بيرتّب قطع الفريم (W و L) وقطع الـ inL على أعواد 6.5 متر بأقل هالك، لكل لون لوحده
+const OPTD = { barF: 650, barI: 650, kerf: 0.5, trim: 2, pair: false };
+const OPT = () => Object.assign({}, OPTD, store.prices?.values?.opt || {});
+const colorKey = r => (r.color || '').trim().toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ');
+function optPlans(d) {
+  const wins = dayWins(d), s = samples(), o = OPT(), groups = new Map();
+  wins.forEach((r, i) => { const k = colorKey(r); if (!groups.has(k)) groups.set(k, { name: (r.color || '').trim(), F: [], I: [] }); const g = groups.get(k), c = calc(r, s), tag = `${r.cust || '—'} #${i + 1}`;
+    c.rows.forEach(([piece, len, n]) => { const list = piece === 'inL' ? g.I : piece === 'strip' ? null : g.F; if (list) for (let q = 0; q < n; q++) list.push({ len: r2(len), label: `${tag} ${piece}`, piece }); }); });
+  const run = (list, bar) => { const op = { bar, kerf: o.kerf, trim: o.trim }; const S = planBars(list, op); if (!o.pair) return S; const P = planPaired(list, op); if (P.count > S.count) { S.pairWorse = P.count; return S; } P.alone = S.count; return P; };
+  return [...groups.values()].map(g => ({ name: g.name, F: run(g.F, o.barF), I: run(g.I, o.barI), bf: o.barF, bi: o.barI }));
+}
+function rodHTML(P, bar, title) {
+  if (!P.bars.length && !P.tooLong.length) return '';
+  return `<h3>${title}: ${P.count} ${t('rods')} · ${t('eff')} ${Math.round(P.eff * 100)}%</h3>
+  ${P.paired ? `<p class="hint">${t('pairNote')} ${P.alone} ${t('rods')}</p>` : ''}${P.pairWorse ? `<p class="hint">${t('pairWorse')} (${P.pairWorse} ${t('rods')})</p>` : ''}${P.tooLong.length ? `<p class="warn">${t('tooLong')}: ${P.tooLong.map(x => x.len).join(' · ')}</p>` : ''}
+  ${P.bars.map((b, j) => `<div class="rodw"><div class="hint">${t('rod')} ${j + 1}${b.x2 ? ` <b class="tag">×2 ${t('pairTag')}</b>` : ''} — ${t('restL')} <b>${b.rest}</b> ${t('cm')}</div>
+  <div class="rod">${b.cuts.map(c => `<i class="${c.piece}" style="width:${c.len / bar * 100}%" title="${esc(c.label)}">${c.len}</i>`).join('')}<i class="rest" style="width:${Math.max(0, b.rest) / bar * 100}%"></i></div>
+  <div class="hint">${b.cuts.map(c => `${c.len} (${esc(c.label)})`).join(' + ')}</div></div>`).join('')}`;
+}
+function optHTML(plans) {
+  return plans.map(g => `<div class="card pw"><h2>${t('color')}: ${esc(g.name) || t('noColor')}</h2>${rodHTML(g.F, g.bf, t('frameRod'))}${rodHTML(g.I, g.bi, t('inlRod'))}</div>`).join('')
+    + `<p><b>${t('totalRods')}:</b> ${t('frameRod')} ${plans.reduce((a, g) => a + g.F.count, 0)} · ${t('inlRod')} ${plans.reduce((a, g) => a + g.I.count, 0)}</p>`;
+}
+function viewOpt() {
+  const d = dayOf(), o = OPT(), plans = optPlans(d);
+  const f = (k, lab) => `<label class="sm">${t(lab)}<input type="number" step="0.1" data-o="${k}" value="${o[k]}"></label>`;
+  return `<section class="panel"><div class="row"><label class="sm">${t('date')}<input id="dayD" type="date" value="${esc(d)}"></label>
+  <div class="btns"><button class="btn" id="dPrev">‹ ${t('prevDay')}</button><button class="btn" id="dToday">${t('todayB')}</button><button class="btn" id="dNext">${t('nextDay')} ›</button></div></div>
+  <div class="row">${f('barF', 'barF')}${f('barI', 'barI')}${f('kerf', 'kerf')}${f('trim', 'trim')}<label class="chk"><input type="checkbox" id="oPair"${o.pair ? ' checked' : ''}> ${t('pair')}</label></div>
+  ${plans.length ? optHTML(plans) + `<div class="btns"><button class="btn pri" id="oPdf">${t('pdf')}</button></div>` : `<p class="hint">${t('noDay')}</p>`}</section>`;
+}
+function bindOpt() {
+  $('dayD').onchange = e => { U.day = e.target.value; saveUI(); render(); };
+  $('dPrev').onclick = () => shiftDay(-1); $('dNext').onclick = () => shiftDay(1); $('dToday').onclick = () => { U.day = ''; saveUI(); render(); };
+  document.querySelectorAll('[data-o]').forEach(el => (el.onchange = () => { const v = Object.assign({}, store.prices?.values || {}); v.opt = Object.assign(OPT(), { [el.dataset.o]: +el.value || 0 }); store.prices = { values: v, updatedAt: Date.now() }; store.savePrices(); syncSoon(); setTimeout(render, 0); }));
+  $('oPair').onchange = e => { const v = Object.assign({}, store.prices?.values || {}); v.opt = Object.assign(OPT(), { pair: e.target.checked }); store.prices = { values: v, updatedAt: Date.now() }; store.savePrices(); syncSoon(); setTimeout(render, 0); };
+  if ($('oPdf')) $('oPdf').onclick = () => { const d = dayOf(); printSheets(`<p>${t('date')}: ${esc(d)}</p>${optHTML(optPlans(d))}`, `${t('opt')} — ${esc(d)}`); };
+}
 /* ---------- السجل ---------- */
 function viewHist() { return `<section class="panel"><label>${t('search')}<input id="q" value="${esc(U.q)}"></label><div id="hl"></div></section>`; }
 function histList() {
@@ -218,12 +258,12 @@ function status(s) { syncState = s; const e = $('sync'); if (e) { e.textContent 
 function render() {
   document.documentElement.lang = U.lang; document.documentElement.dir = RTL.includes(U.lang) ? 'rtl' : 'ltr';
   $('hdr').innerHTML = `<div><h1>${t('title')}</h1><span id="sync" class="sync ${syncState}">${t(STAT[syncState])}</span></div>
-  <nav>${['calc', 'day', 'hist', 'prices', 'dev'].map(v => `<button data-v="${v}" aria-pressed="${U.view === v}">${t(v)}</button>`).join('')}
+  <nav>${['calc', 'day', 'opt', 'hist', 'prices', 'dev'].map(v => `<button data-v="${v}" aria-pressed="${U.view === v}">${t(v)}</button>`).join('')}
   <select id="lang">${Object.entries(LANGS).map(([k, l]) => opt(k, U.lang, l)).join('')}</select><button id="bLogin">${syncState === 'off' || syncState === 'setup' ? t('login') : t('logout')}</button></nav>`;
   $('hdr').querySelectorAll('[data-v]').forEach(b => (b.onclick = () => { if (U.view === 'calc' && b.dataset.v !== 'calc') { flush(); cur = blank(); U.cur = null; } U.view = b.dataset.v; saveUI(); render(); }));
   $('lang').onchange = e => { U.lang = e.target.value; saveUI(); render(); };
   $('bLogin').onclick = () => (syncState === 'off' || syncState === 'setup' ? signIn() : signOut());
-  const v = { calc: [viewCalc, bindCalc], day: [viewDay, bindDay], hist: [viewHist, bindHist], prices: [viewPrices, bindPrices], dev: [viewDev, () => {}] }[U.view] || [viewCalc, bindCalc];
+  const v = { calc: [viewCalc, bindCalc], day: [viewDay, bindDay], opt: [viewOpt, bindOpt], hist: [viewHist, bindHist], prices: [viewPrices, bindPrices], dev: [viewDev, () => {}] }[U.view] || [viewCalc, bindCalc];
   $('app').innerHTML = v[0](); v[1]();
 }
 render();
