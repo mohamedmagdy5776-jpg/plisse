@@ -3,7 +3,7 @@ import { calc, cost, PRICE_DEFAULTS, tcode } from './engine.js';
 import { HISTORY } from './history.js';
 import { store, uid } from './store.js';
 import { initSync, signIn, syncSoon, syncNow, pending, isLinked } from './sync-drive.js';
-const VER = 'v16';
+const VER = 'v18';
 import { draw2d, draw3d } from './viz.js';
 import { printSheets } from './print.js';
 import { planBars, planPaired } from './optimize.js';
@@ -17,9 +17,12 @@ delete U.signedIn; delete U.lastSync; delete U.sentAt; // دول بتوع الم
 const t = k => T[U.lang][k] ?? T.ar[k] ?? k;
 const saveUI = () => { Object.assign(store.ui, U); store.saveUI(); };
 const P = () => Object.assign({}, PRICE_DEFAULTS, store.prices?.values || {});
+const isEdit = r => !!(r.ov && (r.ov.n || r.ov.cord));
 function samples() {
   const base = store.expertise?.samples || HISTORY, since = store.expertise?.updatedAt || 0;
-  const extra = store.live().filter(r => r.ov && Object.keys(r.ov).length && (r.updatedAt || 0) > since).map(r => { const c = calc(r, base); return [c.Wo, c.H, tcode(r), c.n, c.longLen - c.base]; });
+  // بيتعلم من: أي رقم اتصلّح بإيدك (وزنه مرتين)، وأي شباك اتعلّم "تم" (يعني اتعمل فعلًا بالأرقام دي)
+  const extra = [];
+  store.live().filter(r => valid(r) && (r.updatedAt || 0) > since && (isEdit(r) || r.done)).forEach(r => { const c = calc(r, base), x = [c.Wo, c.H, tcode(r), c.n, c.longLen - c.base]; extra.push(x); if (isEdit(r)) extra.push(x); });
   return base.concat(extra);
 }
 const blank = (cust = '', custId = uid()) => ({ id: uid(), custId, cust, date: today(), createdAt: Date.now(), type: 'single', mat: 'screen', mat2: 'screen', motion: 'mid', mag: false, color: '', color2: '', w: '', h: '', qty: 1, room: '', note: '', ov: {} });
@@ -65,6 +68,8 @@ function costHTML(r, c) {
   <tr class="tot"><td>${t('total')}</td><td></td><td>${r2(k.total).toLocaleString()} ${t('cur')}</td></tr></tbody></table>`;
 }
 function specs(r) { return `${t(r.type)} · ${t(r.mat)}${r.type === 'double' ? ' + ' + t(r.mat2 || r.mat) + ' · ' + t(r.motion) + (r.mag ? ' · ' + t('mag') : '') : ''} · ${r.w} × ${r.h} ${t('cm')}${r.qty > 1 ? ' × ' + r.qty : ''}${r.color ? ' · ' + t('color') + ': ' + esc(r.color) + (r.type === 'double' && r.color2 ? ' / ' + esc(r.color2) : '') : (r.type === 'double' && r.color2 ? ' · ' + t('color') + ': — / ' + esc(r.color2) : '')}${r.inl && +r.inl !== (r.type === 'double' ? 2 : 1) ? ' · inL ×' + r.inl : ''}${r.room ? ' · ' + esc(r.room) : ''}`; }
+// رقم الشباك عند العميل نفسه (كل عميل ترقيمه من 1)
+function winNo(r) { return custWins(r.custId).findIndex(x => x.id === r.id) + 1; }
 function custWins(custId) { return store.live().filter(r => r.custId === custId).sort((a, b) => a.createdAt - b.createdAt); }
 function viewCalc() {
   const wins = custWins(cur.custId), idx = wins.findIndex(r => r.id === cur.id);
@@ -158,7 +163,7 @@ function summaryHTML(S) {
   ${S.fab.map(x => `<tr><td>${t(x.mat)}</td><td>${esc(x.color) || '—'}</td><td>${r2(x.a)}</td><td>${x.pl.join(' · ')}</td></tr>`).join('')}</tbody></table>`;
 }
 function winCard(r, i, c, withCost) {
-  return `<div class="card pw"><div class="ch"><b>${i + 1}) ${esc(r.cust || '—')}</b><span class="hint">${specs(r)}</span>${withCost === null ? '' : `<button class="btn sm" data-open="${r.id}">${t('open')}</button><button class="btn sm ${r.done ? '' : 'pri'}" data-done="${r.id}">${r.done ? t('undo') : t('doneB')}</button>`}</div>
+  return `<div class="card pw"><div class="ch"><b>${esc(r.cust || '—')} — ${t('winN')} ${winNo(r)}</b><span class="hint">${specs(r)}</span>${withCost === null ? '' : `<button class="btn sm" data-open="${r.id}">${t('open')}</button><button class="btn sm ${r.done ? '' : 'pri'}" data-done="${r.id}">${r.done ? t('undo') : t('doneB')}</button>`}</div>
   ${r.note ? `<p>${esc(r.note)}</p>` : ''}${table(r, c, false)}${withCost !== false ? `<h3>${t('cost')}</h3>${costHTML(r, c)}` : ''}</div>`;
 }
 function viewDay() {
@@ -195,7 +200,7 @@ const OPT = () => Object.assign({}, OPTD, store.prices?.values?.opt || {});
 const colorKey = r => (r.color || '').trim().toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ');
 function optPlans(d) {
   const wins = dayWins(d), s = samples(), o = OPT(), groups = new Map(), allI = [];
-  wins.forEach((r, i) => { const k = colorKey(r); if (!groups.has(k)) groups.set(k, { name: (r.color || '').trim(), F: [], I: [] }); const g = groups.get(k), c = calc(r, s), tag = `${r.cust || '—'} #${i + 1}`;
+  wins.forEach((r, i) => { const k = colorKey(r); if (!groups.has(k)) groups.set(k, { name: (r.color || '').trim(), F: [], I: [] }); const g = groups.get(k), c = calc(r, s), tag = `${r.cust || '—'} #${winNo(r)}`;
     c.rows.forEach(([piece, len, n]) => { const list = piece === 'inL' ? allI : piece === 'strip' ? null : g.F; if (list) for (let q = 0; q < n; q++) list.push({ len: r2(len), label: `${tag} ${piece}`, who: tag, piece }); }); });
   const run = (list, bar, pair = o.pair) => { const op = { bar, kerf: o.kerf, trim: o.trim }; const S = planBars(list, op); if (!pair) return S; const P = planPaired(list, op); P.alone = S.count; return P; };
   const plans = [...groups.values()].map(g => ({ name: g.name, F: run(g.F, o.barF), bf: o.barF }));
@@ -209,7 +214,7 @@ function rodHTML(P, bar, title) {
   <div class="rod">${b.cuts.map(c => `<i class="${c.piece}" style="width:${c.len / bar * 100}%" title="${esc(c.label)}"><b>${c.len}${b.x2 ? ' ×2' : ''} · ${c.piece}</b><small>${esc(c.who || '')}</small></i>`).join('')}<i class="rest" style="width:${Math.max(0, b.rest) / bar * 100}%"></i></div>
   <div class="hint">${b.cuts.map(c => `${c.len}${b.x2 ? ' ×2' : ''} (${esc(c.label)})`).join(' + ')}</div></div>`;
   const dbl = P.bars.filter(b => b.x2), sgl = P.bars.filter(b => !b.x2);
-  let k = 0, h = `<h3>${title}: ${P.count} ${t('rods')} · ${t('eff')} ${Math.round(P.eff * 100)}%</h3>`;
+  let k = 0, h = `<h3>${title}: ${P.count} ${t('rods')} · ${t('eff')} ${Math.round(P.eff * 100)}%${P.proven ? ` <span class="tag okk">${t('proven')}</span>` : ''}</h3>`;
   if (P.paired) h += `<p class="hint">${t('pairNote')} ${P.alone} ${t('rods')}${P.count > P.alone ? ` — <b class="warn">${t('pairMore')} ${P.count - P.alone}</b>` : ''}</p>`;
   if (P.tooLong.length) h += `<p class="warn">${t('tooLong')}: ${P.tooLong.map(x => x.len).join(' · ')}</p>`;
   if (dbl.length) h += `<div class="pairbox"><div class="pairhd">${t('pairHead')}</div>${dbl.map(b => { const a = ++k, z = ++k; return one(b, `${t('rod')} ${a} + ${z}`); }).join('')}</div>`;
@@ -265,11 +270,22 @@ function viewDev() {
   const br = bands.map(([a, b]) => { const r = s.filter(x => x[1] >= a && x[1] < b); if (!r.length) return ''; const c = {}; r.forEach(x => (c[x[3]] = (c[x[3]] || 0) + 1)); const [n, k] = Object.entries(c).sort((p, q) => q[1] - p[1])[0]; const p = Math.round(k / r.length * 100);
     return `<tr><td dir="ltr">${a}–${b}</td><td>${n}</td><td class="bar"><i style="width:${p}%"></i></td><td>${p}% · ${r.length}</td></tr>`; }).join('');
   const p10 = Math.round(s.filter(x => x[4] > 0).length / s.length * 100), m10 = Math.round(s.filter(x => x[4] < 0).length / s.length * 100);
-  const edits = store.live().filter(r => r.ov && Object.keys(r.ov).length).slice(-20).reverse();
-  return `<section class="panel"><h2>${t('learned')}</h2><div class="sum"><span><b>${s.length}</b>${t('samples')}</span><span><b>${edits.length}</b>${t('edited')}</span></div>
-  <p class="hint">${t('aiFile')}: ${ex ? `${t('aiDate')} ${new Date(ex.updatedAt).toLocaleString()}` : t('aiNone')}</p>
+  // الشبابيك الجديدة: اللي اتدخلت في البرنامج، والبرنامج اقترح إيه واتعمل إيه
+  const base = store.expertise?.samples || HISTORY;
+  const mine = store.live().filter(valid).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  const edits = mine.filter(isEdit), done = mine.filter(r => r.done), okAsIs = done.filter(r => !isEdit(r));
+  const acc = done.length ? Math.round(okAsIs.length / done.length * 100) : null;
+  const rows = mine.slice(0, 60).map(r => { const c = calc(r, s), g = calc({ ...r, ov: {} }, base);
+    const st = isEdit(r) ? `<span class="tag fix">${t('lrnFix')}</span>` : r.done ? `<span class="tag okk">${t('lrnDone')}</span>` : `<span class="hint">${t('lrnWait')}</span>`;
+    const ch = (a, b) => (a !== b ? `<s>${a}</s> → <b>${b}</b>` : `${b}`);
+    return `<tr><td>${esc(r.date)}</td><td>${esc(r.cust || '—')}</td><td dir="ltr">${r.w}×${r.h}</td><td>${ch(g.n, c.n)}</td><td>${ch(g.longLen, c.longLen)}</td><td>${st}</td></tr>`; }).join('');
+  return `<section class="panel"><h2>${t('learned')}</h2>
+  <div class="sum"><span><b>${s.length}</b>${t('samples')}</span><span><b>${HISTORY.length}</b>${t('fromBook')}</span><span><b>${edits.length + done.filter(r => !isEdit(r)).length}</b>${t('lrnNew')}</span><span><b>${acc === null ? '—' : acc + '%'}</b>${t('lrnAcc')}</span></div>
+  <p class="hint">${t('lrnHow')}</p>
+  <h3>${t('newWins')} (${mine.length})</h3>
+  ${mine.length ? `<table><thead><tr><th>${t('date')}</th><th>${t('name')}</th><th>${t('size')}</th><th>${t('intervals')}</th><th>${t('cordL')}</th><th></th></tr></thead><tbody>${rows}</tbody></table><p class="hint">${t('lrnLegend')}</p>` : `<p class="hint">${t('empty')}</p>`}
   <h3>${t('bands')}</h3><table><tbody>${br}</tbody></table><h3>${t('cordStats')}</h3><p>+10: ${p10}% · −10: ${m10}% · ${t('formula')}: ${100 - p10 - m10}%</p>
-  <table><tbody>${edits.map(r => `<tr><td>${esc(r.cust)}</td><td>${r.w}×${r.h}</td><td>${Object.entries(r.ov).map(([k, v]) => k + '=' + v).join(' ')}</td></tr>`).join('')}</tbody></table></section>`;
+  <p class="hint">${t('aiFile')}: ${ex ? `${t('aiDate')} ${new Date(ex.updatedAt).toLocaleString()}` : t('aiNone')}</p></section>`;
 }
 /* ---------- الهيكل ---------- */
 const STAT = { ok: 'syncOk', off: 'syncOff', syncing: 'syncing', err: 'syncErr', setup: 'setup', expired: 'syncExpired', badkey: 'badKey' };

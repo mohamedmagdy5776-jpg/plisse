@@ -2,21 +2,33 @@
 // العود: طول L، بيتشال من أوله trim ومن آخره trim، وكل قطعة بتاكل kerf من المنشار
 // pieces = [{len, label}] → bars = [{cuts:[piece], used, rest}]
 const U = 10; // بنحسب بالمللي عشان الدقة
-export function planBars(pieces, { bar = 650, kerf = 0.5, trim = 2 } = {}) {
+const memo = new Map();
+export function planBars(pieces, opts = {}) {
+  const key = JSON.stringify([pieces, opts]); if (memo.has(key)) return memo.get(key);
+  const r = plan(pieces, opts); if (memo.size > 200) memo.clear(); memo.set(key, r); return r;
+}
+function plan(pieces, { bar = 650, kerf = 0.5, trim = 2 } = {}) {
   const cap = Math.round((bar - 2 * trim + kerf) * U), k = Math.round(kerf * U);
   const items = pieces.map((p, i) => ({ ...p, i, w: Math.round(p.len * U) + k }));
   const tooLong = items.filter(x => x.w > cap), rest = items.filter(x => x.w <= cap);
   const a = bestFill(rest, cap), b = ffd(rest, cap);
   let pick = (b.length < a.length || (b.length === a.length && maxRest(b, cap) > maxRest(a, cap))) ? b : a;
   const lb = Math.ceil(rest.reduce((t, x) => t + x.w, 0) / cap);
-  for (let kk = lb; kk < pick.length; kk++) { const ex = exact(rest, cap, kk); if (ex) { pick = ex; break; } }
+  let proven = pick.length === lb;
+  for (let kk = lb; kk < pick.length; kk++) { const ex = exact(rest, cap, kk, 2000000, Date.now() + 700); if (ex) { pick = ex; proven = true; break; } if (ex === null) break; if (kk === pick.length - 1) proven = true; }
+  // نفس عدد الأعواد، بس نلم الهالك كله في عود واحد عشان تطلع فضلة كبيرة تنفع بعدين
+  if (pick.length > 1) {
+    const k = pick.length, until = Date.now() + 400; let lo = 0, hi = Math.min(...pick.map(g => g.reduce((t, x) => t + x.w, 0))), best = null;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (Date.now() > until) break; const ex = exactCaps(rest, [...Array(k - 1).fill(cap), mid], 60000, until); if (ex) { best = ex; hi = mid; } else lo = mid + 1; }
+    if (best) pick = best;
+  }
   const bars = pick.map(g => {
     const cuts = g.sort((x, y) => y.len - x.len).map(({ w, i, ...p }) => p);
     const used = cuts.reduce((s, c) => s + c.len, 0), kerfs = cuts.length * kerf;
     return { cuts, used: r1(used), waste: r1(bar - used), rest: r1(bar - 2 * trim - used - kerfs + kerf) };
   }).sort((x, y) => x.rest - y.rest);
   const total = bars.length * bar, used = bars.reduce((s, b) => s + b.used, 0);
-  return { bars, tooLong: tooLong.map(({ w, i, ...p }) => p), count: bars.length, eff: total ? used / total : 0 };
+  return { bars, tooLong: tooLong.map(({ w, i, ...p }) => p), count: bars.length, eff: total ? used / total : 0, proven };
 }
 const r1 = x => Math.round(x * 10) / 10;
 const maxRest = (G, cap) => Math.max(0, ...G.map(g => cap - g.reduce((s, x) => s + x.w, 0)));
@@ -42,20 +54,21 @@ function bestFill(items, cap) {
 }
 
 // بحث كامل: هل القطع تدخل في k أعواد؟ (بحد أقصى للمحاولات عشان مايهنجش)
-function exact(items, cap, k, limit = 300000) {
-  const it = [...items].sort((a, b) => b.w - a.w), load = new Array(k).fill(0), who = new Array(it.length);
+function exact(items, cap, k, limit = 300000, until = Infinity) { return exactCaps(items, new Array(k).fill(cap), limit, until); }
+function exactCaps(items, caps, limit, until = Infinity) {
+  const k = caps.length, it = [...items].sort((a, b) => b.w - a.w), load = new Array(k).fill(0), who = new Array(it.length);
   let steps = 0;
   const go = j => {
-    if (j === it.length) return true; if (++steps > limit) return null;
+    if (j === it.length) return true; if (++steps > limit || ((steps & 1023) === 0 && Date.now() > until)) return null;
     const seen = new Set();
     for (let b = 0; b < k; b++) {
-      if (seen.has(load[b]) || load[b] + it[j].w > cap) continue; seen.add(load[b]);
+      const key = load[b] + ':' + caps[b]; if (seen.has(key) || load[b] + it[j].w > caps[b]) continue; seen.add(key);
       load[b] += it[j].w; who[j] = b; const r = go(j + 1); load[b] -= it[j].w;
       if (r) return true; if (r === null) return null;
     }
     return false;
   };
-  if (!go(0)) return null;
+  const res = go(0); if (!res) return res;
   const G = [...Array(k)].map(() => []); it.forEach((x, j) => G[who[j]].push(x));
   return G.filter(g => g.length);
 }

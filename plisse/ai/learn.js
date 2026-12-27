@@ -11,10 +11,12 @@ const ordersFile = path.join(dir, 'orders.json');
 const records = fs.existsSync(ordersFile) ? JSON.parse(fs.readFileSync(ordersFile, 'utf8')).records || [] : [];
 
 // 1) كل تعديل عمله الصنايعي = مثال صح اتأكد. 2) الدفتر = الخبرة القديمة.
-const edits = records.filter(r => !r.deleted && r.ov && Object.keys(r.ov).length && +r.w > 0 && +r.h > 0)
+const isEdit = r => !!(r.ov && (r.ov.n || r.ov.cord));
+const done = records.filter(r => !r.deleted && r.done && !isEdit(r) && +r.w > 0 && +r.h > 0).map(r => { const c = calc(r, HISTORY); return [c.Wo, c.H, tcode(r), c.n, c.longLen - c.base]; });
+const edits = records.filter(r => !r.deleted && isEdit(r) && +r.w > 0 && +r.h > 0)
   .map(r => { const c = calc(r, HISTORY); return [c.Wo, c.H, tcode(r), c.n, c.longLen - c.base]; });
 // التعديلات الأحدث ليها وزن أكبر: بنكررها مرتين
-const samples = HISTORY.concat(edits, edits);
+const samples = HISTORY.concat(edits, edits, done);
 
 const bands = [[60, 100], [100, 130], [130, 180], [180, 200], [200, 206], [206, 215], [215, 300]].map(([a, b]) => {
   const r = samples.filter(x => x[1] >= a && x[1] < b); if (!r.length) return null;
