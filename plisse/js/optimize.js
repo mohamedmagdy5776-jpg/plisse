@@ -13,7 +13,7 @@ function plan(pieces, { bar = 650, kerf = 0.5, trim = 2 } = {}) {
   const tooLong = items.filter(x => x.w > cap), rest = items.filter(x => x.w <= cap);
   const a = bestFill(rest, cap), b = ffd(rest, cap);
   let pick = (b.length < a.length || (b.length === a.length && maxRest(b, cap) > maxRest(a, cap))) ? b : a;
-  const lb = Math.ceil(rest.reduce((t, x) => t + x.w, 0) / cap);
+  const lb = Math.max(Math.ceil(rest.reduce((t, x) => t + x.w, 0) / cap), lowerBound(rest, { bar, kerf, trim }));
   let proven = pick.length === lb;
   for (let kk = lb; kk < pick.length; kk++) { const ex = exact(rest, cap, kk, 2000000, Date.now() + 700); if (ex) { pick = ex; proven = true; break; } if (ex === null) break; if (kk === pick.length - 1) proven = true; }
   // نفس عدد الأعواد، بس نلم الهالك كله في عود واحد عشان تطلع فضلة كبيرة تنفع بعدين
@@ -28,7 +28,7 @@ function plan(pieces, { bar = 650, kerf = 0.5, trim = 2 } = {}) {
     return { cuts, used: r1(used), waste: r1(bar - used), rest: r1(bar - 2 * trim - used - kerfs + kerf) };
   }).sort((x, y) => x.rest - y.rest);
   const total = bars.length * bar, used = bars.reduce((s, b) => s + b.used, 0);
-  return { bars, tooLong: tooLong.map(({ w, i, ...p }) => p), count: bars.length, eff: total ? used / total : 0, proven };
+  return { bars, tooLong: tooLong.map(({ w, i, ...p }) => p), count: bars.length, eff: total ? used / total : 0, proven, lb };
 }
 const r1 = x => Math.round(x * 10) / 10;
 const maxRest = (G, cap) => Math.max(0, ...G.map(g => cap - g.reduce((s, x) => s + x.w, 0)));
@@ -82,7 +82,7 @@ export function planPaired(pieces, opts) {
   const A = planBars(half, opts), B = planBars(single, opts);
   const bars = A.bars.map(b => ({ ...b, x2: true })).concat(B.bars);
   const count = A.count * 2 + B.count, bar = opts.bar || 650, used = pieces.reduce((s, p) => s + p.len, 0) - B.tooLong.reduce((s, p) => s + p.len, 0) - A.tooLong.reduce((s, p) => s + 2 * p.len, 0);
-  return { bars, tooLong: A.tooLong.concat(A.tooLong, B.tooLong), count, eff: count ? used / (count * bar) : 0, paired: true };
+  return { bars, tooLong: A.tooLong.concat(A.tooLong, B.tooLong), count, eff: count ? used / (count * bar) : 0, paired: true, proven: A.proven && B.proven, lb: A.lb * 2 + B.lb };
 }
 
 // الفضلات: كل فضلة بتتملى بأحسن قطع تدخل فيها، والباقي يتقطع من أعواد جديدة
@@ -98,4 +98,14 @@ export function fillStock(pieces, stock, { kerf = 0.5, trim = 2 } = {}) {
     bars.push({ cuts, used: r1(used), rest: r1(st.len - trim - used - cuts.length * kerf + kerf), stock: st });
   });
   return { bars, left: left.map(({ w, i, ...p }) => p) };
+}
+
+// الحد الأدنى (Martello–Toth L2): أقل عدد أعواد مستحيل تنزل عنه، أقوى من مجرد (مجموع الأطوال ÷ العود)
+export function lowerBound(pieces, { bar = 650, kerf = 0.5, trim = 2 } = {}) {
+  const C = Math.round((bar - 2 * trim + kerf) * U), k = Math.round(kerf * U), w = pieces.map(p => Math.round(p.len * U) + k).filter(x => x <= C);
+  if (!w.length) return 0;
+  const L1 = Math.ceil(w.reduce((s, x) => s + x, 0) / C);
+  let L2 = L1; const ks = [0, ...new Set(w.filter(x => x <= C / 2))];
+  ks.forEach(kk => { let n1 = 0, n2 = 0, s2 = 0, s3 = 0; w.forEach(x => { if (x > C - kk) n1++; else if (x > C / 2) { n2++; s2 += x; } else if (x >= kk) s3 += x; }); L2 = Math.max(L2, n1 + n2 + Math.max(0, Math.ceil((s3 - (n2 * C - s2)) / C))); });
+  return L2;
 }

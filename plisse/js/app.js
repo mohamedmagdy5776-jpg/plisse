@@ -3,7 +3,7 @@ import { calc, cost, PRICE_DEFAULTS, tcode } from './engine.js';
 import { HISTORY } from './history.js';
 import { store, uid } from './store.js';
 import { initSync, signIn, syncSoon, syncNow, pending, isLinked } from './sync-drive.js';
-const VER = 'v27';
+const VER = 'v28';
 import { draw2d, draw3d } from './viz.js';
 import { printSheets as ps } from './print.js';
 const printSheets = (h, ti) => ps(h, ti, SET());
@@ -212,6 +212,17 @@ const OPTD = { barF: 650, barI: 650, kerf: 0.5, trim: 2, pair: false, keep: 30 }
 const STOCK = () => store.prices?.values?.stock || [];
 function saveStock(list) { const v = Object.assign({}, store.prices?.values || {}); v.stock = list; store.prices = { values: v, updatedAt: Date.now() }; store.savePrices(); syncSoon(); }
 const okStock = () => new Set(U.okStock || []);
+// السولفر الرياضي (HiGHS) بيشتغل في الخلفية لما الحل السريع مايبقاش مثبت، أو لما فيه فضلات
+const EXACT = new Map(); let exMod = null, exTimer = null;
+function exactFor(list, use, op) {
+  const key = JSON.stringify([list.map(p => [p.len, p.label]), use.map(x => [x.id, x.len]), op]);
+  if (EXACT.has(key)) return EXACT.get(key);
+  EXACT.set(key, 'pending');
+  (async () => { try { exMod = exMod || await import('./exact.js'); EXACT.set(key, (await exMod.solveExact(list, op, use)) || 'fail'); } catch (e) { console.warn(e); EXACT.set(key, 'fail'); }
+    if (U.view === 'opt') { clearTimeout(exTimer); exTimer = setTimeout(() => { if (!document.activeElement || !document.activeElement.matches('input')) render(); }, 60); } })();
+  return 'pending';
+}
+function fromExact(ex, base, bar) { const used = ex.bars.reduce((a, b) => a + b.used, 0); return { bars: ex.bars, stockBars: ex.stockBars, useStock: ex.useStock, count: ex.count, eff: ex.count ? used / (ex.count * bar) : 0, proven: ex.proven, lb: ex.lb, gap: ex.gap, tooLong: base.tooLong, solver: true }; }
 const OPT = () => Object.assign({}, OPTD, store.prices?.values?.opt || {});
 const colorKey = r => (r.color || '').trim().toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ');
 function optPlans(d) { return optPlansW(dayWins(d)); }
@@ -224,15 +235,20 @@ function optPlansW(wins) {
   const ok = okStock(), minLen = list => Math.min(...list.map(x => x.len));
   const withStock = (list, cands, bar, pair) => {
     if (!list.length) return run(list, bar, pair);
-    const base = run(list, bar, pair), fit = cands.filter(x => x.len - o.trim >= minLen(list));
+    const op = { bar, kerf: o.kerf, trim: o.trim }, base = run(list, bar, pair), fit = cands.filter(x => x.len - o.trim >= minLen(list));
+    // من غير فضلات: لو الحل السريع مش مثبت، السولفر يتأكد
+    const exact0 = () => { if (pair || base.proven) return base; const ex = exactFor(list, [], op); if (ex === 'pending') { base.checking = true; return base; } if (ex && ex !== 'fail' && ex.count <= base.count) return Object.assign(fromExact(ex, base, bar), { ask: base.ask }); return base; };
     // الفضلة تتستخدم بس لو هتوفّر عود جديد واحد على الأقل
     // بيسألك عن أي فضلة ممكن يتقطع منها، حتى لو مش هتوفّر عود (عشان المخزن يخلص أول بأول)
-    if (!fit.length) return base;
+    if (!fit.length) return exact0();
     const H = fillStock(list, fit, o), helpful = fit.filter(x => H.bars.some(b => b.stock.id === x.id)), use = helpful.filter(x => ok.has(x.id));
-    if (!use.length) { base.ask = helpful; return base; }
+    if (!use.length) { const r = exact0(); r.ask = helpful; return r; }
     const S = fillStock(list, use, o), P = run(S.left, bar, pair);
     if (P.count > base.count) { base.ask = helpful.filter(x => !ok.has(x.id)); return base; }
     P.stockBars = S.bars; P.ask = helpful.filter(x => !ok.has(x.id)); P.useStock = use.filter(x => S.bars.some(b => b.stock.id === x.id)); P.saved = base.count - P.count;
+    P.proven = false; P.lb = null;
+    // مع الفضلات: السولفر بيحسب أحسن استخدام ليها مع الأعواد الجديدة ويثبت الحل
+    if (!pair) { const ex = exactFor(list, use, op); if (ex === 'pending') P.checking = true; else if (ex && ex !== 'fail' && ex.count <= P.count) return Object.assign(fromExact(ex, base, bar), { ask: P.ask }); }
     return P;
   };
   const st = STOCK();
@@ -266,7 +282,7 @@ function rodHTML(P, bar, title) {
   const dbl = P.bars.filter(b => b.x2), sgl = P.bars.filter(b => !b.x2), sb = P.stockBars || [];
   const ask = P.ask?.length ? `<div class="askbox">♻ <b>${t('askStock')}</b><div class="chips">${P.ask.map(x => `<label class="chk"><input type="checkbox" data-ask="${x.id}" checked> ${x.len} ${t('cm')}${x.color ? ' · ' + esc(x.color) : ''} <span class="hint">(${esc(x.at || '')})</span></label><button class="btn sm" data-gone="${x.id}">${t('notHave')}</button>`).join('')}</div><button class="btn pri sm" data-useask>${t('yesUse')}</button></div>` : '';
   const stk = sb.length ? `<div class="pairbox stockbox"><div class="pairhd">♻ ${t('fromStock')}</div>${sb.map(b => one(b, `${t('offcut')} ${b.stock.len} ${t('cm')}`)).join('')}</div>` : '';
-  let k = 0, h = `<h3>${title}: ${P.count} ${t('newRods')}${(P.stockBars || []).length ? ` + ${P.stockBars.length} ${t('offcutN')}` : ''} · ${t('eff')} ${Math.round(P.eff * 100)}%${P.proven ? ` <span class="tag okk">${t('proven')}</span>` : ''}</h3>`;
+  let k = 0, h = `<h3>${title}: ${P.count} ${t('newRods')}${(P.stockBars || []).length ? ` + ${P.stockBars.length} ${t('offcutN')}` : ''} · ${t('eff')} ${Math.round(P.eff * 100)}%${P.proven ? ` <span class="tag okk">${t('proven')}</span>` : P.checking ? ` <span class="tag">${t('checking')}</span>` : P.lb != null && P.count > P.lb ? ` <span class="tag fix">${t('nearOpt').replace('{g}', P.count - P.lb).replace('{lb}', P.lb)}</span>` : ''}</h3>`;
   if (P.paired) h += `<p class="hint">${t('pairNote')} ${P.alone} ${t('rods')}${P.count > P.alone ? ` — <b class="warn">${t('pairMore')} ${P.count - P.alone}</b>` : ''}</p>`;
   h += ask + stk;
   if (P.tooLong.length) h += `<p class="warn">${t('tooLong')}: ${P.tooLong.map(x => x.len).join(' · ')}</p>`;
