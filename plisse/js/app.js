@@ -3,7 +3,7 @@ import { calc, cost, PRICE_DEFAULTS, tcode } from './engine.js';
 import { HISTORY } from './history.js';
 import { store, uid } from './store.js';
 import { initSync, signIn, syncSoon, syncNow, pending, isLinked } from './sync-drive.js';
-const VER = 'v13';
+const VER = 'v16';
 import { draw2d, draw3d } from './viz.js';
 import { printSheets } from './print.js';
 import { planBars, planPaired } from './optimize.js';
@@ -194,16 +194,19 @@ const OPTD = { barF: 650, barI: 650, kerf: 0.5, trim: 2, pair: false };
 const OPT = () => Object.assign({}, OPTD, store.prices?.values?.opt || {});
 const colorKey = r => (r.color || '').trim().toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ');
 function optPlans(d) {
-  const wins = dayWins(d), s = samples(), o = OPT(), groups = new Map();
+  const wins = dayWins(d), s = samples(), o = OPT(), groups = new Map(), allI = [];
   wins.forEach((r, i) => { const k = colorKey(r); if (!groups.has(k)) groups.set(k, { name: (r.color || '').trim(), F: [], I: [] }); const g = groups.get(k), c = calc(r, s), tag = `${r.cust || '—'} #${i + 1}`;
-    c.rows.forEach(([piece, len, n]) => { const list = piece === 'inL' ? g.I : piece === 'strip' ? null : g.F; if (list) for (let q = 0; q < n; q++) list.push({ len: r2(len), label: `${tag} ${piece}`, piece }); }); });
-  const run = (list, bar) => { const op = { bar, kerf: o.kerf, trim: o.trim }; const S = planBars(list, op); if (!o.pair) return S; const P = planPaired(list, op); P.alone = S.count; return P; };
-  return [...groups.values()].map(g => ({ name: g.name, F: run(g.F, o.barF), I: run(g.I, o.barI), bf: o.barF, bi: o.barI }));
+    c.rows.forEach(([piece, len, n]) => { const list = piece === 'inL' ? allI : piece === 'strip' ? null : g.F; if (list) for (let q = 0; q < n; q++) list.push({ len: r2(len), label: `${tag} ${piece}`, who: tag, piece }); }); });
+  const run = (list, bar, pair = o.pair) => { const op = { bar, kerf: o.kerf, trim: o.trim }; const S = planBars(list, op); if (!pair) return S; const P = planPaired(list, op); P.alone = S.count; return P; };
+  const plans = [...groups.values()].map(g => ({ name: g.name, F: run(g.F, o.barF), bf: o.barF }));
+  // الـ inL: كل شبابيك اليوم مع بعض على نفس العود، من غير ألوان ومن غير عودين فوق بعض
+  plans.inl = run(allI, o.barI, false); plans.bi = o.barI;
+  return plans;
 }
 function rodHTML(P, bar, title) {
   if (!P.bars.length && !P.tooLong.length) return '';
   const one = (b, name) => `<div class="rodw${b.x2 ? ' x2' : ''}"><div class="hint"><b>${name}</b> — ${t('restL')} <b>${b.rest}</b> ${t('cm')}${b.x2 ? ` ${t('each')}` : ''}</div>
-  <div class="rod">${b.cuts.map(c => `<i class="${c.piece}" style="width:${c.len / bar * 100}%" title="${esc(c.label)}">${c.len}${b.x2 ? ' ×2' : ''}</i>`).join('')}<i class="rest" style="width:${Math.max(0, b.rest) / bar * 100}%"></i></div>
+  <div class="rod">${b.cuts.map(c => `<i class="${c.piece}" style="width:${c.len / bar * 100}%" title="${esc(c.label)}"><b>${c.len}${b.x2 ? ' ×2' : ''} · ${c.piece}</b><small>${esc(c.who || '')}</small></i>`).join('')}<i class="rest" style="width:${Math.max(0, b.rest) / bar * 100}%"></i></div>
   <div class="hint">${b.cuts.map(c => `${c.len}${b.x2 ? ' ×2' : ''} (${esc(c.label)})`).join(' + ')}</div></div>`;
   const dbl = P.bars.filter(b => b.x2), sgl = P.bars.filter(b => !b.x2);
   let k = 0, h = `<h3>${title}: ${P.count} ${t('rods')} · ${t('eff')} ${Math.round(P.eff * 100)}%</h3>`;
@@ -214,8 +217,9 @@ function rodHTML(P, bar, title) {
   return h;
 }
 function optHTML(plans) {
-  return plans.map(g => `<div class="card pw"><h2>${t('color')}: ${esc(g.name) || t('noColor')}</h2>${rodHTML(g.F, g.bf, t('frameRod'))}${rodHTML(g.I, g.bi, t('inlRod'))}</div>`).join('')
-    + `<p><b>${t('totalRods')}:</b> ${t('frameRod')} ${plans.reduce((a, g) => a + g.F.count, 0)} · ${t('inlRod')} ${plans.reduce((a, g) => a + g.I.count, 0)}</p>`;
+  return plans.map(g => `<div class="card pw"><h2>${t('color')}: ${esc(g.name) || t('noColor')}</h2>${rodHTML(g.F, g.bf, t('frameRod'))}</div>`).join('')
+    + (plans.inl ? `<div class="card pw"><h2>${t('inlAll')}</h2>${rodHTML(plans.inl, plans.bi, t('inlRod'))}</div>` : '')
+    + `<p><b>${t('totalRods')}:</b> ${t('frameRod')} ${plans.reduce((a, g) => a + g.F.count, 0)} · ${t('inlRod')} ${plans.inl ? plans.inl.count : 0}</p>`;
 }
 function viewOpt() {
   const d = dayOf(), o = OPT(), plans = optPlans(d);

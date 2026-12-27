@@ -65,7 +65,7 @@ function exact(items, cap, k, limit = 300000) {
 export function planPaired(pieces, opts) {
   const by = new Map(); pieces.forEach(p => { const k = String(p.len); if (!by.has(k)) by.set(k, []); by.get(k).push(p); });
   const half = [], single = [];
-  by.forEach(list => { for (let i = 0; i + 1 < list.length; i += 2) half.push({ ...list[i], label: list[i].label === list[i + 1].label ? list[i].label : `${list[i].label} / ${list[i + 1].label}` }); if (list.length % 2) single.push(list[list.length - 1]); });
+  by.forEach(list => { for (let i = 0; i + 1 < list.length; i += 2) half.push({ ...list[i], label: list[i].label === list[i + 1].label ? list[i].label : `${list[i].label} / ${list[i + 1].label}`, who: list[i].who === list[i + 1].who ? list[i].who : `${list[i].who} / ${list[i + 1].who}` }); if (list.length % 2) single.push(list[list.length - 1]); });
   const A = planBars(half, opts), B = planBars(single, opts);
   const bars = A.bars.map(b => ({ ...b, x2: true })).concat(B.bars);
   const count = A.count * 2 + B.count, bar = opts.bar || 650, used = pieces.reduce((s, p) => s + p.len, 0) - B.tooLong.reduce((s, p) => s + p.len, 0) - A.tooLong.reduce((s, p) => s + 2 * p.len, 0);
