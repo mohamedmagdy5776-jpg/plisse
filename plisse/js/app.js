@@ -3,7 +3,7 @@ import { calc, cost, PRICE_DEFAULTS, tcode } from './engine.js';
 import { HISTORY } from './history.js';
 import { store, uid } from './store.js';
 import { initSync, signIn, syncSoon, syncNow, pending, isLinked } from './sync-drive.js';
-const VER = 'v23';
+const VER = 'v24';
 import { draw2d, draw3d } from './viz.js';
 import { printSheets as ps } from './print.js';
 const printSheets = (h, ti) => ps(h, ti, SET());
@@ -258,8 +258,8 @@ function rodHTML(P, bar, title) {
   if (!P.bars.length && !P.tooLong.length) return '';
   // الرسمة: كل حتة عليها رقمها والمقاس (والاسم لو فيه مكان)، وتحتها جدول واضح بكل الحتت
   const one = (b, name, L = b.stock ? b.stock.len : bar) => `<div class="rodw${b.x2 ? ' x2' : ''}"><div class="hint"><b>${name}</b> — ${t('restL')} <b>${b.rest}</b> ${t('cm')}${b.x2 ? ` ${t('each')}` : ''}</div>
-  <div class="rod">${b.cuts.map((c, j) => { const w = c.len / L * 100; return `<i class="${c.piece}${w < 16 ? ' nar' : ''}" style="width:${w}%" title="${esc(c.label)}"><em>${j + 1}</em><b>${c.len} <span>${c.piece}</span></b><small>${esc(c.who || '')}</small></i>`; }).join('')}<i class="rest" style="width:${Math.max(0, b.rest) / L * 100}%"></i></div>
-  <table class="cuts"><tbody>${b.cuts.map((c, j) => `<tr><td><em>${j + 1}</em></td><td><b>${c.len}</b>${b.x2 ? ' ×2' : ''}</td><td>${c.piece}</td><td>${esc(c.who || '')}</td></tr>`).join('')}<tr class="rst"><td></td><td>${b.rest}</td><td colspan="2">${t('restL')}</td></tr></tbody></table></div>`;
+  <div class="rod">${b.cuts.map((c, j) => { const w = c.len / L * 100; return `<i class="${c.piece}${w < 16 ? ' nar' : ''}" style="width:${w}%" title="${esc(c.label)}"><b>${c.len} <span>${c.piece}</span></b><small>${esc(c.who || '')}</small></i>`; }).join('')}<i class="rest" style="width:${Math.max(0, b.rest) / L * 100}%"></i></div>
+  <table class="cuts"><tbody>${b.cuts.map((c, j) => `<tr><td><b>${c.len}</b>${b.x2 ? ' ×2' : ''}</td><td>${c.piece}</td><td>${esc(c.who || '')}</td></tr>`).join('')}<tr class="rst"><td>${b.rest}</td><td colspan="2">${t('restL')}</td></tr></tbody></table></div>`;
   const dbl = P.bars.filter(b => b.x2), sgl = P.bars.filter(b => !b.x2), sb = P.stockBars || [];
   const ask = P.ask?.length ? `<div class="askbox">♻ <b>${t('askStock')}</b><div class="chips">${P.ask.map(x => `<label class="chk"><input type="checkbox" data-ask="${x.id}" checked> ${x.len} ${t('cm')}${x.color ? ' · ' + esc(x.color) : ''} <span class="hint">(${esc(x.at || '')})</span></label><button class="btn sm" data-gone="${x.id}">${t('notHave')}</button>`).join('')}</div><button class="btn pri sm" data-useask>${t('yesUse')}</button></div>` : '';
   const stk = sb.length ? `<div class="pairbox stockbox"><div class="pairhd">♻ ${t('fromStock')}</div>${sb.map(b => one(b, `${t('offcut')} ${b.stock.len} ${t('cm')}`)).join('')}</div>` : '';
