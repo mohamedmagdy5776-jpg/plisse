@@ -3,10 +3,11 @@ import { calc, cost, PRICE_DEFAULTS, tcode } from './engine.js';
 import { HISTORY } from './history.js';
 import { store, uid } from './store.js';
 import { initSync, signIn, syncSoon, syncNow, pending, isLinked } from './sync-drive.js';
-const VER = 'v18';
+const VER = 'v20';
 import { draw2d, draw3d } from './viz.js';
-import { printSheets } from './print.js';
-import { planBars, planPaired } from './optimize.js';
+import { printSheets as ps } from './print.js';
+const printSheets = (h, ti) => ps(h, ti, SET());
+import { planBars, planPaired, fillStock } from './optimize.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -17,6 +18,11 @@ delete U.signedIn; delete U.lastSync; delete U.sentAt; // دول بتوع الم
 const t = k => T[U.lang][k] ?? T.ar[k] ?? k;
 const saveUI = () => { Object.assign(store.ui, U); store.saveUI(); };
 const P = () => Object.assign({}, PRICE_DEFAULTS, store.prices?.values || {});
+// إعدادات بتتزامن (اسم الورشة، اللوجو، العملة) + إعدادات الجهاز ده بس (الخط، الشكل، اسم الجهاز)
+const SET = () => Object.assign({ shop: '', logo: '', cur: '' }, store.prices?.values?.set || {});
+const CUR = () => SET().cur || t('cur');
+function saveSet(patch) { const v = Object.assign({}, store.prices?.values || {}); v.set = Object.assign(SET(), patch); store.prices = { values: v, updatedAt: Date.now() }; store.savePrices(); syncSoon(); }
+function applyLook() { const d = document.documentElement; d.style.colorScheme = U.theme === 'light' ? 'light' : U.theme === 'dark' ? 'dark' : ''; d.style.fontSize = U.font === 'l' ? '19px' : U.font === 'xl' ? '22px' : ''; }
 const isEdit = r => !!(r.ov && (r.ov.n || r.ov.cord));
 function samples() {
   const base = store.expertise?.samples || HISTORY, since = store.expertise?.updatedAt || 0;
@@ -41,12 +47,13 @@ function flash() { const s = $('savedTag'); if (s) { s.hidden = false; clearTime
 const opt = (v, c, l) => `<option value="${v}"${v === c ? ' selected' : ''}>${esc(l)}</option>`;
 const sel = (k, vals, lab, val) => `<label>${esc(lab)}<select id="f_${k}" data-k="${k}">${vals.map(v => opt(v, val ?? cur[k], t(v))).join('')}</select></label>`;
 const num = (k, st, sty = '') => `<label${sty}>${t(k)}<input id="f_${k}" data-k="${k}" type="number" inputmode="decimal" step="${st}" value="${esc(cur[k])}"></label>`;
+function colorOpts() { return [...new Set(store.live().flatMap(r => [r.color, r.color2]).map(v => (v || '').trim()).filter(Boolean))].slice(-200).map(v => `<option value="${esc(v)}">`).join(''); }
 function form() {
   const two = cur.type === 'double', mats = ['screen', 'cell', 'curtain', 'blackout'];
   return `<div class="row">${num('w', 0.1)}${num('h', 0.1)}${num('qty', 1, ' class="sm"')}</div>
   <div class="row">${sel('type', ['single', 'double'], t('type'))}${sel('mat', mats, two ? t('s1') : t('mat'))}${two ? sel('mat2', mats, t('s2'), cur.mat2 || cur.mat) : ''}${two ? sel('motion', ['mid', 'full'], t('motion')) : ''}${sel('inl', ['1', '2'], t('inlN'), String(cur.inl || (two ? 2 : 1)))}
   ${two ? `<label class="chk"><input type="checkbox" id="f_mag" data-k="mag"${cur.mag ? ' checked' : ''}> ${t('mag')}</label>` : ''}</div>
-  <div class="row"><label>${two ? t('color') + ' · ' + t('s1') : t('color')}<input id="f_color" data-k="color" value="${esc(cur.color || '')}"></label>${two ? `<label>${t('color') + ' · ' + t('s2')}<input id="f_color2" data-k="color2" value="${esc(cur.color2 || '')}"></label>` : ''}</div>
+  <div class="row"><label>${two ? t('color') + ' · ' + t('s1') : t('color')}<input id="f_color" data-k="color" list="dlCol" autocomplete="off" value="${esc(cur.color || '')}"><datalist id="dlCol">${colorOpts()}</datalist></label>${two ? `<label>${t('color') + ' · ' + t('s2')}<input id="f_color2" data-k="color2" list="dlCol" autocomplete="off" value="${esc(cur.color2 || '')}"></label>` : ''}</div>
   <div class="row"><label>${t('room')}<input id="f_room" data-k="room" value="${esc(cur.room)}"></label><label>${t('note')}<input id="f_note" data-k="note" value="${esc(cur.note)}"></label></div>`;
 }
 function table(r, c, editable) {
@@ -65,7 +72,7 @@ function table(r, c, editable) {
 function costHTML(r, c) {
   const k = cost(r, c, P());
   return `<table class="cost"><tbody>${k.lines.map(l => `<tr><td>${t(l.key)}</td><td>${r2(l.qty)} ${t(l.unit)} × ${l.price}</td><td>${r2(l.total)}</td></tr>`).join('')}
-  <tr class="tot"><td>${t('total')}</td><td></td><td>${r2(k.total).toLocaleString()} ${t('cur')}</td></tr></tbody></table>`;
+  <tr class="tot"><td>${t('total')}</td><td></td><td>${r2(k.total).toLocaleString()} ${CUR()}</td></tr></tbody></table>`;
 }
 function specs(r) { return `${t(r.type)} · ${t(r.mat)}${r.type === 'double' ? ' + ' + t(r.mat2 || r.mat) + ' · ' + t(r.motion) + (r.mag ? ' · ' + t('mag') : '') : ''} · ${r.w} × ${r.h} ${t('cm')}${r.qty > 1 ? ' × ' + r.qty : ''}${r.color ? ' · ' + t('color') + ': ' + esc(r.color) + (r.type === 'double' && r.color2 ? ' / ' + esc(r.color2) : '') : (r.type === 'double' && r.color2 ? ' · ' + t('color') + ': — / ' + esc(r.color2) : '')}${r.inl && +r.inl !== (r.type === 'double' ? 2 : 1) ? ' · inL ×' + r.inl : ''}${r.room ? ' · ' + esc(r.room) : ''}`; }
 // رقم الشباك عند العميل نفسه (كل عميل ترقيمه من 1)
@@ -74,11 +81,11 @@ function custWins(custId) { return store.live().filter(r => r.custId === custId)
 function viewCalc() {
   const wins = custWins(cur.custId), idx = wins.findIndex(r => r.id === cur.id);
   return `<section class="panel">
-  <div class="row"><label class="grow">${t('name')}<input id="f_cust" value="${esc(cur.cust)}"></label><label class="sm">${t('date')}<input id="f_date" type="date" value="${esc(cur.date)}"></label></div>
+  <div class="row"><label class="grow">${t('name')}<input id="f_cust" list="dlCust" autocomplete="off" value="${esc(cur.cust)}"><datalist id="dlCust">${[...new Set(store.live().map(r => (r.cust || '').trim()).filter(Boolean))].slice(-300).map(v => `<option value="${esc(v)}">`).join('')}</datalist></label><label class="sm">${t('date')}<input id="f_date" type="date" value="${esc(cur.date)}"></label></div>
   <p class="hint">${wins.length ? `${idx < 0 ? wins.length + 1 : idx + 1} / ${Math.max(wins.length, idx < 0 ? wins.length + 1 : wins.length)}` : ''} <span id="savedTag" class="tag" hidden>${t('saved')} ✓</span></p>
   ${form()}
   <div id="out"></div>
-  <div class="btns"><button class="btn pri" id="bNewWin">${t('newWin')}</button><button class="btn" id="bNewCust">${t('newCust')}</button><button class="btn" id="bCost">${t('showCost')}</button><button class="btn" id="bPdf">${t('pdf')}</button><label class="chk"><input type="checkbox" id="withCost"${U.withCost ? ' checked' : ''}> ${t('withCost')}</label><button class="btn danger" id="bDel">${t('del')}</button></div>
+  <div class="btns"><button class="btn pri" id="bNewWin">${t('newWin')}</button><button class="btn" id="bDup">${t('dup')}</button><button class="btn" id="bNewCust">${t('newCust')}</button><button class="btn" id="bCost">${t('showCost')}</button><button class="btn" id="bPdf">${t('pdf')}</button><label class="chk"><input type="checkbox" id="withCost"${U.withCost ? ' checked' : ''}> ${t('withCost')}</label><button class="btn danger" id="bDel">${t('del')}</button></div>
   <details id="drawBox"${U.drawOpen ? ' open' : ''}><summary>${t('draw')}</summary><div class="tabs"><button class="btn${U.mode === '2' ? ' pri' : ''}" id="m2">${t('v2')}</button><button class="btn${U.mode === '3' ? ' pri' : ''}" id="m3">${t('v3')}</button></div>
   <div class="stage"><svg id="svg2d"${U.mode === '3' ? ' hidden' : ''}></svg><canvas id="c3d"${U.mode === '2' ? ' hidden' : ''}></canvas></div><div class="slid">${t('openClose')}<input type="range" id="openA" min="0" max="1" step="0.01" value="${U.A}"></div></details>
   </section>`;
@@ -86,7 +93,8 @@ function viewCalc() {
 function out() {
   if (!valid(cur)) { $('out').innerHTML = ''; return; }
   const c = calc(cur, samples());
-  $('out').innerHTML = `<h3>${t('cutSheet')}</h3>${table(cur, c, true)}${U.showCost ? `<h3>${t('cost')}</h3>${costHTML(cur, c)}` : ''}`;
+  const odd = [cur.w, cur.h].some(v => +v < 30 || +v > 400);
+  $('out').innerHTML = `${odd ? `<p class="warn">⚠ ${t('oddSize')}</p>` : ''}<h3>${t('cutSheet')}</h3>${table(cur, c, true)}${U.showCost ? `<h3>${t('cost')}</h3>${costHTML(cur, c)}` : ''}`;
   if ($('drawBox').open) U.mode === '2' ? draw2d($('svg2d'), cur, c, U.A, t('cm')) : draw3d($('c3d'), cur, c, U.A);
 }
 function bindCalc() {
@@ -107,6 +115,9 @@ function bindCalc() {
   $('f_cust').oninput = e => { cur.cust = e.target.value; store.records.filter(r => r.custId === cur.custId && r.id !== cur.id).forEach(r => { r.cust = cur.cust; store.upsert(r); }); autosave(); };
   $('f_date').onchange = e => { cur.date = e.target.value; autosave(); };
   $('bNewWin').onclick = () => { if (valid(cur)) store.upsert(cur); const n = blank(cur.cust, cur.custId); ['type', 'mat', 'mat2', 'color', 'color2', 'inl', 'motion', 'mag', 'date'].forEach(k => (n[k] = cur[k])); cur = n; render(); $('f_w')?.focus(); };
+  $('bDup').onclick = () => { if (!valid(cur)) return; store.upsert(cur); const n = Object.assign(JSON.parse(JSON.stringify(cur)), { id: uid(), createdAt: Date.now(), done: 0, deleted: false }); cur = n; store.upsert(cur); render(); flash(); syncSoon(); $('f_w')?.focus(); };
+  // Enter = الخانة اللي بعدها
+  fv.addEventListener('keydown', e => { if (e.key !== 'Enter' || !e.target.matches('input')) return; e.preventDefault(); const f = [...fv.querySelectorAll('input:not([type=checkbox]):not([type=range]),select')].filter(x => x.offsetParent); const i = f.indexOf(e.target); (f[i + 1] || e.target).focus(); });
   $('bNewCust').onclick = () => { if (valid(cur)) store.upsert(cur); cur = blank(); render(); $('f_cust')?.focus(); };
   $('bCost').onclick = () => { U.showCost = !U.showCost; saveUI(); out(); };
   $('withCost').onchange = e => { U.withCost = e.target.checked; saveUI(); };
@@ -127,7 +138,7 @@ function pdfCustomer(custId) {
   const wins = custWins(custId); if (!wins.length) return; const s = samples();
   let tot = 0;
   const html = wins.map((r, i) => { const c = calc(r, s); const k = cost(r, c, P()); tot += k.total; return `<div class="pw"><h2>${i + 1}) ${specs(r)}</h2>${r.note ? `<p>${esc(r.note)}</p>` : ''}${table(r, c, false)}${U.withCost ? costHTML(r, c) : ''}</div>`; }).join('');
-  printSheets(`<p>${t('date')}: ${esc(wins[0].date)} · ${wins.length} ${t('windows')}</p>${html}${U.withCost ? `<h2>${t('total')}: ${r2(tot).toLocaleString()} ${t('cur')}</h2>` : ''}`, esc(wins[0].cust || '—'));
+  printSheets(`<p>${t('date')}: ${esc(wins[0].date)} · ${wins.length} ${t('windows')}</p>${html}${U.withCost ? `<h2>${t('total')}: ${r2(tot).toLocaleString()} ${CUR()}</h2>` : ''}`, esc(wins[0].cust || '—'));
 }
 /* ---------- شغل اليوم ---------- */
 // كل الشبابيك اللي تاريخها = اليوم المختار، ملخص تقطيع مجمّع + PDF
@@ -172,10 +183,10 @@ function viewDay() {
   return `<section class="panel"><div class="row"><label class="sm">${t('date')}<input id="dayD" type="date" value="${esc(d)}"></label>
   <div class="btns"><button class="btn" id="dPrev">‹ ${t('prevDay')}</button><button class="btn" id="dToday">${t('todayB')}</button><button class="btn" id="dNext">${t('nextDay')} ›</button></div></div>
   ${wins.length ? `<h3>${t('dayWins')} (${wins.length})</h3>${wins.map((r, i) => winCard(r, i, calc(r, s), true)).join('')}
-  <h2>${t('daySum')}</h2>${(S => summaryHTML(S) + `<h2>${t('dayTotal')}: ${r2(S.tot).toLocaleString()} ${t('cur')}</h2>`)(daySummary(wins, s))}
-  <div class="btns"><button class="btn pri" id="dPdf">${t('dayPdf')}</button><label class="chk"><input type="checkbox" id="dCost"${U.dayCost ? ' checked' : ''}> ${t('withCost')}</label><button class="btn" id="dAllDone">${t('allDone')}</button></div>`
+  <h2>${t('daySum')}</h2>${(S => summaryHTML(S) + `<h2>${t('dayTotal')}: ${r2(S.tot).toLocaleString()} ${CUR()}</h2>`)(daySummary(wins, s))}
+  <div class="btns"><button class="btn pri" id="dPdf">${t('dayPdf')}</button><label class="chk"><input type="checkbox" id="dCost"${U.dayCost ? ' checked' : ''}> ${t('withCost')}</label><button class="btn" id="dAllDone">${t('allDone')}</button><button class="btn" id="dCsv">${t('csv')}</button></div>`
   : `<p class="hint">${done.length ? t('allDoneMsg') : t('noDay')}</p>`}
-  ${done.length ? `<details class="donebox"><summary>${t('doneList')} (${done.length}) · ${r2(doneTot).toLocaleString()} ${t('cur')}</summary>${done.map((r, i) => winCard(r, i, calc(r, s), true)).join('')}</details>` : ''}</section>`;
+  ${done.length ? `<details class="donebox"><summary>${t('doneList')} (${done.length}) · ${r2(doneTot).toLocaleString()} ${CUR()}</summary>${done.map((r, i) => winCard(r, i, calc(r, s), true)).join('')}</details>` : ''}</section>`;
 }
 function shiftDay(n) { const x = new Date(dayOf() + 'T12:00:00'); x.setDate(x.getDate() + n); U.day = `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; saveUI(); render(); }
 function bindDay() {
@@ -185,17 +196,22 @@ function bindDay() {
   if ($('dCost')) $('dCost').onchange = e => { U.dayCost = e.target.checked; saveUI(); };
   if ($('dPdf')) $('dPdf').onclick = pdfDay;
   $('app').querySelectorAll('[data-done]').forEach(b => (b.onclick = () => { const r = store.records.find(x => x.id === b.dataset.done); setDone([r.id], !r.done); }));
+  if ($('dCsv')) $('dCsv').onclick = () => csvExport(dayWins(dayOf(), 'all'), 'plisse-' + dayOf());
   if ($('dAllDone')) $('dAllDone').onclick = () => confirmBox(t('allDoneQ'), () => setDone(dayWins(dayOf()).map(r => r.id), true));
 }
 function pdfDay() {
   const d = dayOf(), wins = dayWins(d), s = samples(); if (!wins.length) return;
   const S = daySummary(wins, s), wc = U.dayCost;
   const det = wins.map((r, i) => winCard(r, i, calc(r, s), wc ? undefined : false).replace(/<button[^>]*data-open[^>]*>.*?<\/button>/, '')).join('');
-  printSheets(`<p>${t('date')}: ${esc(d)} · ${S.nW} ${t('windows')}</p>${det}<h2 class="pb">${t('daySum')}</h2>${summaryHTML(S)}${wc ? `<h2>${t('dayTotal')}: ${r2(S.tot).toLocaleString()} ${t('cur')}</h2>` : ''}`, `${t('day')} — ${esc(d)}`);
+  printSheets(`<p>${t('date')}: ${esc(d)} · ${S.nW} ${t('windows')}</p>${det}<h2 class="pb">${t('daySum')}</h2>${summaryHTML(S)}${wc ? `<h2>${t('dayTotal')}: ${r2(S.tot).toLocaleString()} ${CUR()}</h2>` : ''}`, `${t('day')} — ${esc(d)}`);
 }
 /* ---------- أقصى استفادة ---------- */
 // بيرتّب قطع الفريم (W و L) وقطع الـ inL على أعواد 6.5 متر بأقل هالك، لكل لون لوحده
-const OPTD = { barF: 650, barI: 650, kerf: 0.5, trim: 2, pair: false };
+const OPTD = { barF: 650, barI: 650, kerf: 0.5, trim: 2, pair: false, keep: 30 };
+// الفضلات المحفوظة: [{id, prof:'F'|'I', color, len, at}] — بتتزامن مع الدرايف
+const STOCK = () => store.prices?.values?.stock || [];
+function saveStock(list) { const v = Object.assign({}, store.prices?.values || {}); v.stock = list; store.prices = { values: v, updatedAt: Date.now() }; store.savePrices(); syncSoon(); }
+const okStock = () => new Set(U.okStock || []);
 const OPT = () => Object.assign({}, OPTD, store.prices?.values?.opt || {});
 const colorKey = r => (r.color || '').trim().toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ');
 function optPlans(d) {
@@ -203,19 +219,51 @@ function optPlans(d) {
   wins.forEach((r, i) => { const k = colorKey(r); if (!groups.has(k)) groups.set(k, { name: (r.color || '').trim(), F: [], I: [] }); const g = groups.get(k), c = calc(r, s), tag = `${r.cust || '—'} #${winNo(r)}`;
     c.rows.forEach(([piece, len, n]) => { const list = piece === 'inL' ? allI : piece === 'strip' ? null : g.F; if (list) for (let q = 0; q < n; q++) list.push({ len: r2(len), label: `${tag} ${piece}`, who: tag, piece }); }); });
   const run = (list, bar, pair = o.pair) => { const op = { bar, kerf: o.kerf, trim: o.trim }; const S = planBars(list, op); if (!pair) return S; const P = planPaired(list, op); P.alone = S.count; return P; };
-  const plans = [...groups.values()].map(g => ({ name: g.name, F: run(g.F, o.barF), bf: o.barF }));
+  // قبل الأعواد الجديدة: الفضلات اللي إنت أكدت إنها لسه عندك
+  const ok = okStock(), minLen = list => Math.min(...list.map(x => x.len));
+  const withStock = (list, cands, bar, pair) => {
+    if (!list.length) return run(list, bar, pair);
+    const base = run(list, bar, pair), fit = cands.filter(x => x.len - o.trim >= minLen(list));
+    // الفضلة تتستخدم بس لو هتوفّر عود جديد واحد على الأقل
+    const H = fillStock(list, fit, o), hyp = run(H.left, bar, pair);
+    if (!fit.length || hyp.count >= base.count) return base;
+    const helpful = fit.filter(x => H.bars.some(b => b.stock.id === x.id)), use = helpful.filter(x => ok.has(x.id));
+    const S = fillStock(list, use, o), P = run(S.left, bar, pair);
+    if (use.length && P.count >= base.count) { base.ask = helpful.filter(x => !ok.has(x.id)); return base; }
+    P.stockBars = S.bars; P.ask = helpful.filter(x => !ok.has(x.id)); P.useStock = use.filter(x => S.bars.some(b => b.stock.id === x.id)); P.saved = base.count - P.count;
+    return P;
+  };
+  const st = STOCK();
+  const plans = [...groups.values()].map(g => ({ name: g.name, key: colorKey({ color: g.name }), F: withStock(g.F, st.filter(x => x.prof === 'F' && colorKey(x) === colorKey({ color: g.name })), o.barF), bf: o.barF }));
   // الـ inL: كل شبابيك اليوم مع بعض على نفس العود، من غير ألوان ومن غير عودين فوق بعض
-  plans.inl = run(allI, o.barI, false); plans.bi = o.barI;
+  plans.inl = withStock(allI, st.filter(x => x.prof === 'I'), o.barI, false); plans.bi = o.barI;
   return plans;
+}
+// بعد ما تقطع: اشيل الفضلات اللي اتستخدمت، واسألك عن الفضلات الجديدة تحتفظ بأنهي
+function finishDay() {
+  const d = dayOf(), plans = optPlans(d), o = OPT(), news = [], used = new Set();
+  const collect = (P, prof, color) => { (P.useStock || []).forEach(x => used.add(x.id)); [...(P.stockBars || []), ...P.bars].forEach(b => { if (b.rest >= o.keep) for (let q = 0; q < (b.x2 ? 2 : 1); q++) news.push({ id: uid(), prof, color, len: b.rest, at: d }); }); };
+  plans.forEach(g => collect(g.F, 'F', g.name)); if (plans.inl) collect(plans.inl, 'I', '');
+  setDone(dayWins(d).map(r => r.id), true);
+  const rest = STOCK().filter(x => !used.has(x.id)); saveStock(rest); U.okStock = []; saveUI();
+  if (!news.length) { render(); return; }
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<div class="card"><p><b>♻ ${t('keepQ')}</b></p>${news.map((x, i) => `<label class="chk" style="display:block"><input type="checkbox" data-k="${i}" checked> ${x.prof === 'F' ? t('frameRod') : 'inL'} · ${x.len} ${t('cm')}${x.color ? ' · ' + esc(x.color) : ''}</label>`).join('')}<button class="btn pri" id="kSave">${t('keepSave')}</button> <button class="btn" id="kNo">${t('keepNone')}</button></div>`;
+  document.body.append(m);
+  m.querySelector('#kNo').onclick = () => { m.remove(); render(); };
+  m.querySelector('#kSave').onclick = () => { const pick = [...m.querySelectorAll('[data-k]:checked')].map(x => news[+x.dataset.k]); saveStock([...STOCK(), ...pick]); m.remove(); render(); };
 }
 function rodHTML(P, bar, title) {
   if (!P.bars.length && !P.tooLong.length) return '';
-  const one = (b, name) => `<div class="rodw${b.x2 ? ' x2' : ''}"><div class="hint"><b>${name}</b> — ${t('restL')} <b>${b.rest}</b> ${t('cm')}${b.x2 ? ` ${t('each')}` : ''}</div>
-  <div class="rod">${b.cuts.map(c => `<i class="${c.piece}" style="width:${c.len / bar * 100}%" title="${esc(c.label)}"><b>${c.len}${b.x2 ? ' ×2' : ''} · ${c.piece}</b><small>${esc(c.who || '')}</small></i>`).join('')}<i class="rest" style="width:${Math.max(0, b.rest) / bar * 100}%"></i></div>
+  const one = (b, name, L = b.stock ? b.stock.len : bar) => `<div class="rodw${b.x2 ? ' x2' : ''}"><div class="hint"><b>${name}</b> — ${t('restL')} <b>${b.rest}</b> ${t('cm')}${b.x2 ? ` ${t('each')}` : ''}</div>
+  <div class="rod">${b.cuts.map(c => `<i class="${c.piece}" style="width:${c.len / L * 100}%" title="${esc(c.label)}"><b>${c.len}${b.x2 ? ' ×2' : ''} · ${c.piece}</b><small>${esc(c.who || '')}</small></i>`).join('')}<i class="rest" style="width:${Math.max(0, b.rest) / L * 100}%"></i></div>
   <div class="hint">${b.cuts.map(c => `${c.len}${b.x2 ? ' ×2' : ''} (${esc(c.label)})`).join(' + ')}</div></div>`;
-  const dbl = P.bars.filter(b => b.x2), sgl = P.bars.filter(b => !b.x2);
-  let k = 0, h = `<h3>${title}: ${P.count} ${t('rods')} · ${t('eff')} ${Math.round(P.eff * 100)}%${P.proven ? ` <span class="tag okk">${t('proven')}</span>` : ''}</h3>`;
+  const dbl = P.bars.filter(b => b.x2), sgl = P.bars.filter(b => !b.x2), sb = P.stockBars || [];
+  const ask = P.ask?.length ? `<div class="askbox">♻ <b>${t('askStock')}</b><div class="chips">${P.ask.map(x => `<label class="chk"><input type="checkbox" data-ask="${x.id}" checked> ${x.len} ${t('cm')}${x.color ? ' · ' + esc(x.color) : ''} <span class="hint">(${esc(x.at || '')})</span></label><button class="btn sm" data-gone="${x.id}">${t('notHave')}</button>`).join('')}</div><button class="btn pri sm" data-useask>${t('yesUse')}</button></div>` : '';
+  const stk = sb.length ? `<div class="pairbox stockbox"><div class="pairhd">♻ ${t('fromStock')}</div>${sb.map(b => one(b, `${t('offcut')} ${b.stock.len} ${t('cm')}`)).join('')}</div>` : '';
+  let k = 0, h = `<h3>${title}: ${P.count} ${t('newRods')}${(P.stockBars || []).length ? ` + ${P.stockBars.length} ${t('offcutN')}` : ''} · ${t('eff')} ${Math.round(P.eff * 100)}%${P.proven ? ` <span class="tag okk">${t('proven')}</span>` : ''}</h3>`;
   if (P.paired) h += `<p class="hint">${t('pairNote')} ${P.alone} ${t('rods')}${P.count > P.alone ? ` — <b class="warn">${t('pairMore')} ${P.count - P.alone}</b>` : ''}</p>`;
+  h += ask + stk;
   if (P.tooLong.length) h += `<p class="warn">${t('tooLong')}: ${P.tooLong.map(x => x.len).join(' · ')}</p>`;
   if (dbl.length) h += `<div class="pairbox"><div class="pairhd">${t('pairHead')}</div>${dbl.map(b => { const a = ++k, z = ++k; return one(b, `${t('rod')} ${a} + ${z}`); }).join('')}</div>`;
   if (sgl.length) h += (dbl.length ? `<div class="pairhd sgl">${t('singleHead')}</div>` : '') + sgl.map(b => one(b, `${t('rod')} ${++k}`)).join('');
@@ -239,21 +287,43 @@ function bindOpt() {
   $('dPrev').onclick = () => shiftDay(-1); $('dNext').onclick = () => shiftDay(1); $('dToday').onclick = () => { U.day = ''; saveUI(); render(); };
   document.querySelectorAll('[data-o]').forEach(el => (el.onchange = () => { const v = Object.assign({}, store.prices?.values || {}); v.opt = Object.assign(OPT(), { [el.dataset.o]: +el.value || 0 }); store.prices = { values: v, updatedAt: Date.now() }; store.savePrices(); syncSoon(); setTimeout(render, 0); }));
   $('oPair').onchange = e => { const v = Object.assign({}, store.prices?.values || {}); v.opt = Object.assign(OPT(), { pair: e.target.checked }); store.prices = { values: v, updatedAt: Date.now() }; store.savePrices(); syncSoon(); setTimeout(render, 0); };
-  if ($('oDone')) $('oDone').onclick = () => confirmBox(t('allDoneQ'), () => setDone(dayWins(dayOf()).map(r => r.id), true));
+  document.querySelectorAll('[data-useask]').forEach(b => (b.onclick = () => { const ids = [...b.parentElement.querySelectorAll('[data-ask]:checked')].map(x => x.dataset.ask); U.okStock = [...okStock(), ...ids]; saveUI(); render(); }));
+  document.querySelectorAll('[data-gone]').forEach(b => (b.onclick = () => { saveStock(STOCK().filter(x => x.id !== b.dataset.gone)); render(); }));
+  if ($('oDone')) $('oDone').onclick = () => confirmBox(t('allDoneQ'), () => finishDay());
   if ($('oPdf')) $('oPdf').onclick = () => { const d = dayOf(); printSheets(`<p>${t('date')}: ${esc(d)}</p>${optHTML(optPlans(d))}`, `${t('opt')} — ${esc(d)}`); };
 }
+/* ---------- إعادة الاستخدام ---------- */
+function viewReuse() {
+  const st = STOCK(), o = OPT(), grp = {};
+  st.forEach(x => { const k = x.prof + '|' + colorKey(x); (grp[k] = grp[k] || { prof: x.prof, color: x.color, list: [] }).list.push(x); });
+  return `<section class="panel"><h2>${t('reuse')}</h2><p class="hint">${t('reuseNote')}</p>
+  <div class="row"><label class="sm">${t('prof')}<select id="rProf"><option value="F">${t('frameRod')}</option><option value="I">inL</option></select></label><label>${t('color')}<input id="rCol" list="dlCol" autocomplete="off"><datalist id="dlCol">${colorOpts()}</datalist></label><label class="sm">${t('lenCm')}<input id="rLen" type="number" step="0.1" inputmode="decimal"></label><label class="sm">${t('count')}<input id="rN" type="number" value="1" min="1"></label><button class="btn pri" id="rAdd">${t('addOff')}</button></div>
+  <div class="row"><label class="sm">${t('keepMin')}<input type="number" step="1" data-o="keep" value="${o.keep}"></label></div>
+  ${st.length ? Object.values(grp).map(g => `<div class="card"><b>${g.prof === 'F' ? t('frameRod') : 'inL'}${g.color ? ' · ' + esc(g.color) : ''}</b> <span class="hint">${g.list.length} · ${r2(g.list.reduce((a, x) => a + x.len, 0) / 100)} ${t('m')}</span>
+  <div class="chips">${g.list.sort((a, b) => b.len - a.len).map(x => `<span class="tag">${x.len} ${t('cm')} <span class="hint">${esc(x.at || '')}</span> <button class="btn sm" data-rdel="${x.id}">✕</button></span>`).join('')}</div></div>`).join('') : `<p class="hint">${t('empty')}</p>`}</section>`;
+}
+function bindReuse() {
+  $('rAdd').onclick = () => { const len = +$('rLen').value, n = Math.max(1, +$('rN').value || 1); if (!(len > 0)) return; const add = [...Array(n)].map(() => ({ id: uid(), prof: $('rProf').value, color: $('rProf').value === 'F' ? $('rCol').value.trim() : '', len, at: today() })); saveStock([...STOCK(), ...add]); render(); };
+  document.querySelectorAll('[data-rdel]').forEach(b => (b.onclick = () => { saveStock(STOCK().filter(x => x.id !== b.dataset.rdel)); render(); }));
+  document.querySelectorAll('[data-o]').forEach(el => (el.onchange = () => { const v = Object.assign({}, store.prices?.values || {}); v.opt = Object.assign(OPT(), { [el.dataset.o]: +el.value || 0 }); store.prices = { values: v, updatedAt: Date.now() }; store.savePrices(); syncSoon(); }));
+}
 /* ---------- السجل ---------- */
-function viewHist() { return `<section class="panel"><label>${t('search')}<input id="q" value="${esc(U.q)}"></label><div id="hl"></div></section>`; }
+function viewHist() { const del = store.records.filter(r => r.deleted && valid(r)).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  return `<section class="panel"><label>${t('search')}<input id="q" value="${esc(U.q)}"></label><div id="hl"></div>
+  <div class="btns"><button class="btn" id="hCsv">${t('csvAll')}</button></div>
+  ${del.length ? `<details class="donebox"><summary>${t('trash')} (${del.length})</summary><table><tbody>${del.slice(0, 100).map(r => `<tr><td>${esc(r.cust || '—')}</td><td dir="ltr">${r.w}×${r.h}</td><td>${esc(r.date)}</td><td class="hint">${esc(r.by || '')}</td><td><button class="btn sm" data-restore="${r.id}">${t('restore')}</button></td></tr>`).join('')}</tbody></table></details>` : ''}</section>`; }
 function histList() {
   const q = U.q.trim().toLowerCase(), groups = new Map();
   store.live().forEach(r => { if (!groups.has(r.custId)) groups.set(r.custId, []); groups.get(r.custId).push(r); });
   const G = [...groups.values()].map(w => w.sort((a, b) => a.createdAt - b.createdAt)).filter(w => !q || w.some(r => `${r.cust} ${r.date} ${r.w}x${r.h} ${r.w}×${r.h} ${r.w} ${r.h} ${r.room} ${r.color || ''} ${r.color2 || ''}`.toLowerCase().includes(q)))
     .sort((a, b) => Math.max(...b.map(r => r.updatedAt || 0)) - Math.max(...a.map(r => r.updatedAt || 0)));
   $('hl').innerHTML = G.length ? G.slice(0, 200).map(w => `<div class="card"><div class="ch"><b>${esc(w[0].cust || '—')}</b><span class="hint">${esc(w[0].date)} · ${w.length} ${t('windows')}</span><button class="btn sm" data-pdf="${w[0].custId}">${t('pdf')}</button></div>
-    <div class="chips">${w.map(r => `<button class="btn sm" data-open="${r.id}">${r.done ? '✓ ' : ''}${r.w}×${r.h}${r.qty > 1 ? ' ×' + r.qty : ''} · ${t(r.type)}</button>`).join('')}</div></div>`).join('') : `<p class="hint">${t('empty')}</p>`;
+    <div class="chips">${w.map(r => `<button class="btn sm" data-open="${r.id}" title="${esc(r.by || '')}">${r.done ? '✓ ' : ''}${r.w}×${r.h}${r.qty > 1 ? ' ×' + r.qty : ''} · ${t(r.type)}</button>`).join('')}</div></div>`).join('') : `<p class="hint">${t('empty')}</p>`;
 }
 function bindHist() {
   $('q').oninput = e => { U.q = e.target.value; saveUI(); histList(); };
+  $('hCsv').onclick = () => csvExport(store.live().filter(valid), 'plisse-sijil');
+  document.querySelectorAll('[data-restore]').forEach(b => (b.onclick = () => { const r = store.records.find(x => x.id === b.dataset.restore); r.deleted = false; store.upsert(r); syncSoon(); render(); }));
   $('hl').onclick = e => { const o = e.target.closest('[data-open]'), p = e.target.closest('[data-pdf]');
     if (o) { cur = store.records.find(r => r.id === o.dataset.open); U.view = 'calc'; U.cur = cur.id; saveUI(); render(); }
     if (p) pdfCustomer(p.dataset.pdf); };
@@ -264,6 +334,55 @@ const PK = ['screen', 'cell', 'curtain', 'blackout', 'kit1', 'kit2', 'strip1', '
 const PL = { cordm: 'cordP', perim: 'perimP', inl: 'inlP', mag: 'magP' };
 function viewPrices() { const p = P(); return `<section class="panel"><h2>${t('prices')}</h2><div class="row">${PK.map(k => `<label>${t(PL[k] || k)}<input type="number" step="0.01" data-p="${k}" value="${p[k]}"></label>`).join('')}</div><p class="hint">${t('pricesNote')}</p></section>`; }
 function bindPrices() { document.querySelectorAll('[data-p]').forEach(el => (el.onchange = () => { const v = P(); v[el.dataset.p] = +el.value || 0; store.prices = { values: v, updatedAt: Date.now() }; store.savePrices(); syncSoon(); })); }
+/* ---------- الإعدادات ---------- */
+function viewSet() {
+  const S = SET(), o = (k, v, l) => opt(v, U[k] || '', l);
+  return `<section class="panel"><h2>${t('set')}</h2>
+  <h3>${t('setShop')}</h3><div class="row"><label class="grow">${t('shopName')}<input id="sShop" value="${esc(S.shop)}"></label><label class="sm">${t('curSym')}<input id="sCur" value="${esc(S.cur)}" placeholder="${t('cur')}"></label></div>
+  <div class="row"><label>${t('logo')}<input type="file" id="sLogo" accept="image/*"></label>${S.logo ? `<img src="${S.logo}" alt="" style="max-height:60px"> <button class="btn sm" id="sLogoDel">${t('del')}</button>` : ''}</div>
+  <h3>${t('setDev')}</h3><div class="row">
+  <label>${t('lang')}<select id="sLang">${Object.entries(LANGS).map(([k, l]) => opt(k, U.lang, l)).join('')}</select></label>
+  <label>${t('fontSz')}<select id="sFont">${o('font', '', t('fN'))}${o('font', 'l', t('fL'))}${o('font', 'xl', t('fXL'))}</select></label>
+  <label>${t('theme')}<select id="sTheme">${o('theme', '', t('thAuto'))}${o('theme', 'light', t('thLight'))}${o('theme', 'dark', t('thDark'))}</select></label>
+  <label>${t('devName')}<input id="sDev" value="${esc(store.ui.device || '')}" placeholder="${t('devPh')}"></label></div>
+  <h3>${t('setSync')}</h3><p>${isLinked() ? '✓ ' + t('linked') : t('syncOff')}</p><div class="btns"><button class="btn" id="sRelink">${t('relink')}</button></div>
+  <h3>${t('setFiles')}</h3><div class="btns"><button class="btn" id="sCsv">${t('csvAll')}</button><button class="btn" id="sTpl">${t('csvTpl')}</button><label class="btn">${t('csvImp')}<input type="file" id="sImp" accept=".csv,text/csv" hidden></label></div>
+  <p class="hint">${t('csvNote')}</p><p class="hint">${t('backupNote')}</p></section>`;
+}
+function bindSet() {
+  $('sShop').onchange = e => saveSet({ shop: e.target.value.trim() });
+  $('sCur').onchange = e => saveSet({ cur: e.target.value.trim() });
+  $('sLogo').onchange = e => { const f = e.target.files[0]; if (!f) return; const img = new Image(); img.onload = () => { const k = Math.min(1, 240 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = img.width * k; c.height = img.height * k; c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); saveSet({ logo: c.toDataURL('image/png') }); render(); }; img.src = URL.createObjectURL(f); };
+  if ($('sLogoDel')) $('sLogoDel').onclick = () => { saveSet({ logo: '' }); render(); };
+  $('sLang').onchange = e => { U.lang = e.target.value; saveUI(); render(); };
+  $('sFont').onchange = e => { U.font = e.target.value; saveUI(); render(); };
+  $('sTheme').onchange = e => { U.theme = e.target.value; saveUI(); render(); };
+  $('sDev').onchange = e => { store.ui.device = e.target.value.trim(); store.saveUI(); };
+  $('sRelink').onclick = () => signIn();
+  $('sCsv').onclick = () => csvExport(store.live().filter(valid), 'plisse-sijil');
+  $('sTpl').onclick = () => csvExport([], 'plisse-template');
+  $('sImp').onchange = e => { const f = e.target.files[0]; if (f) f.text().then(txt => { const n = csvImport(txt); alert(t('csvDone').replace('{n}', n)); render(); }); };
+}
+/* ---------- إكسيل (CSV) ---------- */
+const COLS = ['cust', 'date', 'w', 'h', 'qty', 'type', 'mat', 'mat2', 'motion', 'mag', 'inl', 'color', 'color2', 'room', 'note', 'done'];
+const AR = { type: ['single', 'double'], mat: ['screen', 'cell', 'curtain', 'blackout'], mat2: ['screen', 'cell', 'curtain', 'blackout'], motion: ['mid', 'full'] };
+function csvExport(recs, name) {
+  const q = v => { v = String(v ?? ''); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
+  const head = COLS.map(k => t('col_' + k)).concat(t('cost'));
+  const s = samples(), lines = recs.map(r => COLS.map(k => AR[k] ? t(r[k] || AR[k][0]) : k === 'mag' || k === 'done' ? (r[k] ? '✓' : '') : k === 'inl' ? (r.inl || (r.type === 'double' ? 2 : 1)) : r[k]).concat(r2(cost(r, calc(r, s), P()).total)));
+  const csv = '\ufeff' + [head, ...lines].map(l => l.map(q).join(',')).join('\r\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); a.download = name + '.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+function csvParse(txt) { const rows = [[]]; let f = '', q = false; txt = txt.replace(/^\ufeff/, ''); for (let i = 0; i < txt.length; i++) { const ch = txt[i]; if (q) { if (ch === '"' && txt[i + 1] === '"') { f += '"'; i++; } else if (ch === '"') q = false; else f += ch; } else if (ch === '"') q = true; else if (ch === ',' || ch === ';' || ch === '\t') { rows[rows.length - 1].push(f); f = ''; } else if (ch === '\n') { rows[rows.length - 1].push(f.replace(/\r$/, '')); f = ''; rows.push([]); } else f += ch; } rows[rows.length - 1].push(f); return rows.filter(r => r.some(x => x.trim())); }
+function csvImport(txt) {
+  const rows = csvParse(txt); if (rows.length < 2) return 0;
+  const names = {}; COLS.forEach(k => Object.values(T).forEach(L => (names[(L['col_' + k] || '').trim()] = k)));
+  const idx = rows[0].map(h => names[h.trim()]), back = {}; Object.values(T).forEach(L => Object.entries(L).forEach(([k, v]) => (back[String(v).trim()] = k)));
+  const custIds = {}; let n = 0;
+  rows.slice(1).forEach(cells => { const r = blank(); idx.forEach((k, j) => { if (!k) return; let v = (cells[j] || '').trim(); if (AR[k]) v = AR[k].includes(back[v]) ? back[v] : AR[k].includes(v) ? v : AR[k][0]; else if (['w', 'h', 'qty', 'inl'].includes(k)) v = +v.replace(',', '.') || ''; else if (k === 'mag' || k === 'done') v = v ? (k === 'done' ? Date.now() : true) : (k === 'done' ? 0 : false); r[k] = v; });
+    if (!valid(r)) return; if (!r.date) r.date = today(); const ck = (r.cust || '') + '|' + r.date; r.custId = custIds[ck] || (custIds[ck] = (store.live().find(x => x.cust === r.cust && x.date === r.date) || {}).custId || uid()); if (r.type === 'single') r.inl = r.inl === 2 ? 2 : ''; store.upsert(r); n++; });
+  syncSoon(); return n;
+}
 /* ---------- المطور ---------- */
 function viewDev() {
   const s = samples(), ex = store.expertise, bands = [[60, 100], [100, 130], [130, 180], [180, 200], [200, 206], [206, 215], [215, 300]];
@@ -293,15 +412,15 @@ let syncState = 'off';
 function syncText(s) { const n = pending(); return t(STAT[s]) + (n && s === 'err' ? ` · ${n} ${t('notSynced')}` : ''); }
 function status(s) { syncState = s; const e = $('sync'); if (e) { e.textContent = syncText(s); e.className = 'sync ' + s; } const b = $('bLogin'); if (b) b.hidden = isLinked(); if (s === 'ok' && arguments[1] && U.view !== 'calc') render(); }
 function render() {
+  applyLook();
   document.documentElement.lang = U.lang; document.documentElement.dir = RTL.includes(U.lang) ? 'rtl' : 'ltr';
   $('hdr').innerHTML = `<div><h1>${t('title')}</h1><span id="sync" class="sync ${syncState}">${syncText(syncState)}</span> <span class="hint">${VER}</span></div>
-  <nav>${['calc', 'day', 'opt', 'hist', 'prices', 'dev'].map(v => `<button data-v="${v}" aria-pressed="${U.view === v}">${t(v)}</button>`).join('')}
-  <select id="lang">${Object.entries(LANGS).map(([k, l]) => opt(k, U.lang, l)).join('')}</select><button id="bLogin"${isLinked() ? ' hidden' : ''}>${t('login')}</button></nav>`;
+  <nav>${['calc', 'day', 'opt', 'reuse', 'hist', 'prices', 'set', 'dev'].map(v => `<button data-v="${v}" aria-pressed="${U.view === v}">${t(v)}</button>`).join('')}
+  <button id="bLogin"${isLinked() ? ' hidden' : ''}>${t('login')}</button></nav>`;
   $('hdr').querySelectorAll('[data-v]').forEach(b => (b.onclick = () => { if (U.view === 'calc' && b.dataset.v !== 'calc') { flush(); cur = blank(); U.cur = null; } U.view = b.dataset.v; saveUI(); render(); syncNow(); }));
-  $('lang').onchange = e => { U.lang = e.target.value; saveUI(); render(); };
   $('bLogin').onclick = () => signIn();
   $('sync').onclick = () => syncNow();
-  const v = { calc: [viewCalc, bindCalc], day: [viewDay, bindDay], opt: [viewOpt, bindOpt], hist: [viewHist, bindHist], prices: [viewPrices, bindPrices], dev: [viewDev, () => {}] }[U.view] || [viewCalc, bindCalc];
+  const v = { calc: [viewCalc, bindCalc], day: [viewDay, bindDay], reuse: [viewReuse, bindReuse], set: [viewSet, bindSet], opt: [viewOpt, bindOpt], hist: [viewHist, bindHist], prices: [viewPrices, bindPrices], dev: [viewDev, () => {}] }[U.view] || [viewCalc, bindCalc];
   $('app').innerHTML = v[0](); v[1]();
 }
 render();

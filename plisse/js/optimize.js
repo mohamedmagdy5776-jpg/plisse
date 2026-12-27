@@ -84,3 +84,18 @@ export function planPaired(pieces, opts) {
   const count = A.count * 2 + B.count, bar = opts.bar || 650, used = pieces.reduce((s, p) => s + p.len, 0) - B.tooLong.reduce((s, p) => s + p.len, 0) - A.tooLong.reduce((s, p) => s + 2 * p.len, 0);
   return { bars, tooLong: A.tooLong.concat(A.tooLong, B.tooLong), count, eff: count ? used / (count * bar) : 0, paired: true };
 }
+
+// الفضلات: كل فضلة بتتملى بأحسن قطع تدخل فيها، والباقي يتقطع من أعواد جديدة
+// stock = [{id, len}] → {bars:[{cuts, rest, stock}], left:[pieces]}
+export function fillStock(pieces, stock, { kerf = 0.5, trim = 2 } = {}) {
+  const k = Math.round(kerf * U); let left = pieces.map((p, i) => ({ ...p, i, w: Math.round(p.len * U) + k })); const bars = [];
+  [...stock].sort((a, b) => a.len - b.len).forEach(st => {
+    const cap = Math.round((st.len - trim + kerf) * U); if (!left.length || cap <= 0) return;
+    const fit = left.filter(x => x.w <= cap); if (!fit.length) return;
+    const g = bestFill(fit, cap)[0]; if (!g || !g.length) return;
+    const ids = new Set(g.map(x => x.i)); left = left.filter(x => !ids.has(x.i));
+    const cuts = g.sort((x, y) => y.len - x.len).map(({ w, i, ...p }) => p), used = cuts.reduce((s, c) => s + c.len, 0);
+    bars.push({ cuts, used: r1(used), rest: r1(st.len - trim - used - cuts.length * kerf + kerf), stock: st });
+  });
+  return { bars, left: left.map(({ w, i, ...p }) => p) };
+}

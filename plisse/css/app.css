@@ -50,3 +50,7 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:600;padding:8px 0}
 .donebox{margin-top:16px;opacity:.85}.donebox summary{color:#2f8a5a}
 .rod i b{font-weight:700}.rod i small{font-size:11px;max-width:100%;overflow:hidden;text-overflow:ellipsis;padding:0 2px;direction:rtl}
 .tag.fix{background:#fff1c2;color:#6a4b00}.tag.okk{background:#d9f2e3;color:#1d6b40}td s{opacity:.55}
+@media(max-width:759px){header{padding:8px 10px;gap:6px}header h1{font-size:18px}nav{flex-wrap:nowrap;overflow-x:auto;width:100%;-webkit-overflow-scrolling:touch}nav button{white-space:nowrap;flex:0 0 auto;min-height:38px;padding:4px 10px}}
+#printArea .ph{display:flex;align-items:center;gap:10px;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:6px}#printArea .ph img{max-height:50px}#printArea .ph b{font-size:20px}
+label.btn{display:inline-flex;align-items:center;cursor:pointer}
+.askbox{border:2px dashed #2f8a5a;border-radius:8px;padding:8px 10px;margin:8px 0;background:light-dark(#effaf3,#10261a)}.stockbox{border-color:#2f8a5a;background:light-dark(#f1fbf5,#10261a)}.stockbox .pairhd{color:#2f8a5a}

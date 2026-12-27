@@ -12,7 +12,7 @@ export const store = {
   savePrices() { sv(K.prices, this.prices); },
   saveExp() { sv(K.exp, this.expertise); },
   saveUI() { sv(K.ui, this.ui); },
-  upsert(r) { r.updatedAt = Date.now(); const i = this.records.findIndex(x => x.id === r.id); if (i < 0) this.records.push(r); else this.records[i] = r; this.saveRecords(); },
+  upsert(r) { r.updatedAt = Date.now(); r.by = this.ui.device || r.by || ''; const i = this.records.findIndex(x => x.id === r.id); if (i < 0) this.records.push(r); else this.records[i] = r; this.saveRecords(); },
   live() { return this.records.filter(r => !r.deleted); }
 };
 // دمج: الأحدث يكسب لكل سجل
