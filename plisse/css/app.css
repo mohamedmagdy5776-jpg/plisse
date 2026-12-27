@@ -54,3 +54,7 @@ details{margin-top:10px}summary{cursor:pointer;font-weight:600;padding:8px 0}
 #printArea .ph{display:flex;align-items:center;gap:10px;border-bottom:2px solid #000;padding-bottom:6px;margin-bottom:6px}#printArea .ph img{max-height:50px}#printArea .ph b{font-size:20px}
 label.btn{display:inline-flex;align-items:center;cursor:pointer}
 .askbox{border:2px dashed #2f8a5a;border-radius:8px;padding:8px 10px;margin:8px 0;background:light-dark(#effaf3,#10261a)}.stockbox{border-color:#2f8a5a;background:light-dark(#f1fbf5,#10261a)}.stockbox .pairhd{color:#2f8a5a}
+.rod i em,.cuts em{font-style:normal;display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;border-radius:8px;background:#fff;color:#1d2bd8;font-size:10px;font-weight:700;margin-bottom:1px}
+.rod i.nar b{font-size:9px}.rod i.nar em{min-width:13px;height:13px;font-size:9px}
+table.cuts{width:auto;min-width:60%;font-size:13px;margin:4px 0 0}table.cuts td{padding:2px 8px;border-bottom:1px solid var(--line)}table.cuts em{background:#1d2bd8;color:#fff}table.cuts tr.rst td{color:var(--mut);border:0}
+html,body{overflow-x:hidden}main,.panel,.card{min-width:0;max-width:100%}input,select{min-width:0;max-width:100%}
