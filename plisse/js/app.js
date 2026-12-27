@@ -3,7 +3,7 @@ import { calc, cost, PRICE_DEFAULTS, tcode } from './engine.js';
 import { HISTORY } from './history.js';
 import { store, uid } from './store.js';
 import { initSync, signIn, syncSoon, syncNow, pending, isLinked } from './sync-drive.js';
-const VER = 'v24';
+const VER = 'v27';
 import { draw2d, draw3d } from './viz.js';
 import { printSheets as ps } from './print.js';
 const printSheets = (h, ti) => ps(h, ti, SET());
@@ -145,7 +145,7 @@ function pdfCustomer(custId) {
 const dayOf = () => U.day || today();
 // done = اتقطع خلاص: بيتشال من شغل اليوم وأقصى استفادة ويفضل في السجل
 function dayWins(d, which = 'todo') { return store.live().filter(r => r.date === d && valid(r) && (which === 'all' || (which === 'done') === !!r.done)).sort((a, b) => a.createdAt - b.createdAt); }
-function setDone(ids, v) { ids.forEach(id => { const r = store.records.find(x => x.id === id); if (r) { r.done = v ? Date.now() : 0; store.upsert(r); } }); syncSoon(); render(); }
+function setDone(ids, v) { const days = new Set(); ids.forEach(id => { const r = store.records.find(x => x.id === id); if (r) { r.done = v ? Date.now() : 0; store.upsert(r); days.add(r.date); } }); if (v) days.forEach(processOffcuts); syncSoon(); render(); }
 function daySummary(wins, s) {
   const cut = new Map(), cords = new Map(), fab = new Map(); let area = 0, nW = 0, tot = 0;
   const addCut = (piece, size, n) => { const k = piece + '|' + r2(size); const o = cut.get(k) || { piece, size: r2(size), n: 0 }; o.n += n; cut.set(k, o); };
@@ -197,7 +197,7 @@ function bindDay() {
   if ($('dPdf')) $('dPdf').onclick = pdfDay;
   $('app').querySelectorAll('[data-done]').forEach(b => (b.onclick = () => { const r = store.records.find(x => x.id === b.dataset.done); setDone([r.id], !r.done); }));
   if ($('dCsv')) $('dCsv').onclick = () => csvExport(dayWins(dayOf(), 'all'), 'plisse-' + dayOf());
-  if ($('dAllDone')) $('dAllDone').onclick = () => confirmBox(t('allDoneQ'), () => setDone(dayWins(dayOf()).map(r => r.id), true));
+  if ($('dAllDone')) $('dAllDone').onclick = () => confirmBox(t('allDoneQ'), () => finishDay()); // نفس أقصى استفادة: بيسأل عن الفضلات
 }
 function pdfDay() {
   const d = dayOf(), wins = dayWins(d), s = samples(); if (!wins.length) return;
@@ -214,10 +214,11 @@ function saveStock(list) { const v = Object.assign({}, store.prices?.values || {
 const okStock = () => new Set(U.okStock || []);
 const OPT = () => Object.assign({}, OPTD, store.prices?.values?.opt || {});
 const colorKey = r => (r.color || '').trim().toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ');
-function optPlans(d) {
-  const wins = dayWins(d), s = samples(), o = OPT(), groups = new Map(), allI = [];
+function optPlans(d) { return optPlansW(dayWins(d)); }
+function optPlansW(wins) {
+  const s = samples(), o = OPT(), groups = new Map();
   wins.forEach((r, i) => { const k = colorKey(r); if (!groups.has(k)) groups.set(k, { name: (r.color || '').trim(), F: [], I: [] }); const g = groups.get(k), c = calc(r, s), tag = `${r.cust || '—'} #${winNo(r)}`;
-    c.rows.forEach(([piece, len, n]) => { const list = piece === 'inL' ? allI : piece === 'strip' ? null : g.F; if (list) for (let q = 0; q < n; q++) list.push({ len: r2(len), label: `${tag} ${piece}`, who: tag, piece }); }); });
+    c.rows.forEach(([piece, len, n]) => { const list = piece === 'inL' ? g.I : piece === 'strip' ? null : g.F; if (list) for (let q = 0; q < n; q++) list.push({ len: r2(len), label: `${tag} ${piece}`, who: tag, piece }); }); });
   const run = (list, bar, pair = o.pair) => { const op = { bar, kerf: o.kerf, trim: o.trim }; const S = planBars(list, op); if (!pair) return S; const P = planPaired(list, op); P.alone = S.count; return P; };
   // قبل الأعواد الجديدة: الفضلات اللي إنت أكدت إنها لسه عندك
   const ok = okStock(), minLen = list => Math.min(...list.map(x => x.len));
@@ -235,25 +236,27 @@ function optPlans(d) {
     return P;
   };
   const st = STOCK();
-  const plans = [...groups.values()].map(g => ({ name: g.name, key: colorKey({ color: g.name }), F: withStock(g.F, st.filter(x => x.prof === 'F' && colorKey(x) === colorKey({ color: g.name })), o.barF), bf: o.barF }));
-  // الـ inL: كل شبابيك اليوم مع بعض على نفس العود، من غير ألوان ومن غير عودين فوق بعض
-  plans.inl = withStock(allI, st.filter(x => x.prof === 'I'), o.barI, false); plans.bi = o.barI;
-  return plans;
+  // الـ inL بنفس لون الفريم: كل لون ليه فريم وinL، والـ inL دايمًا عود لوحده (من غير عودين فوق بعض)
+  const same = (x, g) => colorKey(x) === colorKey({ color: g.name });
+  return [...groups.values()].map(g => ({ name: g.name, F: withStock(g.F, st.filter(x => x.prof === 'F' && same(x, g)), o.barF), I: withStock(g.I, st.filter(x => x.prof === 'I' && same(x, g)), o.barI, false), bf: o.barF, bi: o.barI }));
 }
 // بعد ما تقطع: اشيل الفضلات اللي اتستخدمت، واسألك عن الفضلات الجديدة تحتفظ بأنهي
-function finishDay() {
-  const d = dayOf(), plans = optPlans(d), o = OPT(), news = [], used = new Set();
-  const collect = (P, prof, color) => { (P.useStock || []).forEach(x => used.add(x.id)); [...(P.stockBars || []), ...P.bars].forEach(b => { if (b.rest >= o.keep) for (let q = 0; q < (b.x2 ? 2 : 1); q++) news.push({ id: uid(), prof, color, len: b.rest, at: d }); }); };
-  plans.forEach(g => collect(g.F, 'F', g.name)); if (plans.inl) collect(plans.inl, 'I', '');
-  setDone(dayWins(d).map(r => r.id), true);
-  const rest = STOCK().filter(x => !used.has(x.id)); saveStock(rest); U.okStock = []; saveUI();
-  if (!news.length) { render(); return; }
-  const m = document.createElement('div'); m.className = 'modal';
-  m.innerHTML = `<div class="card"><p><b>♻ ${t('keepQ')}</b></p>${news.map((x, i) => `<label class="chk" style="display:block"><input type="checkbox" data-k="${i}" checked> ${x.prof === 'F' ? t('frameRod') : 'inL'} · ${x.len} ${t('cm')}${x.color ? ' · ' + esc(x.color) : ''}</label>`).join('')}<button class="btn pri" id="kSave">${t('keepSave')}</button> <button class="btn" id="kNo">${t('keepNone')}</button></div>`;
-  document.body.append(m);
-  m.querySelector('#kNo').onclick = () => { m.remove(); render(); };
-  m.querySelector('#kSave').onclick = () => { const pick = [...m.querySelectorAll('[data-k]:checked')].map(x => news[+x.dataset.k]); saveStock([...STOCK(), ...pick]); m.remove(); render(); };
+// بعد "تم": الفضلات بتتحفظ لوحدها. لكل لون: أول ما كل شبابيك اليوم باللون ده تخلص، بنحسب أعوادها ونحفظ الباقي
+// والـ inL أول ما كل شبابيك اليوم تخلص. الفضلات اللي اتقطع منها بتتشال من المخزن.
+function processOffcuts(d) {
+  const all = dayWins(d, 'all'), o = OPT(), news = [], used = new Set(), mark = [];
+  const take = (P, prof, color) => { (P.useStock || []).forEach(x => used.add(x.id)); [...(P.stockBars || []), ...P.bars].forEach(b => { if (b.rest >= o.keep) for (let q = 0; q < (b.x2 ? 2 : 1); q++) news.push({ id: uid(), prof, color, len: b.rest, at: d }); }); };
+  const keys = [...new Set(all.map(colorKey))];
+  keys.forEach(k => { const g = all.filter(r => colorKey(r) === k); if (g.some(r => !r.done)) return; const fresh = g.filter(r => !r.offF); if (!fresh.length) return;
+    const P = optPlansW(fresh); P.forEach(x => { take(x.F, 'F', x.name); take(x.I, 'I', x.name); }); fresh.forEach(r => mark.push([r, 'offF'])); });
+  if (!mark.length) return 0;
+  mark.forEach(([r, f]) => { r[f] = 1; store.upsert(r); });
+  saveStock([...STOCK().filter(x => !used.has(x.id)), ...news]); U.okStock = (U.okStock || []).filter(id => !used.has(id)); saveUI();
+  if (news.length) toast(`♻ ${t('savedOff').replace('{n}', news.length)}: ${news.map(x => x.len).join(' · ')} ${t('cm')}`);
+  return news.length;
 }
+function toast(msg) { const d = document.createElement('div'); d.className = 'toast'; d.textContent = msg; document.body.append(d); setTimeout(() => d.remove(), 5000); }
+function finishDay() { setDone(dayWins(dayOf()).map(r => r.id), true); }
 function rodHTML(P, bar, title) {
   if (!P.bars.length && !P.tooLong.length) return '';
   // الرسمة: كل حتة عليها رقمها والمقاس (والاسم لو فيه مكان)، وتحتها جدول واضح بكل الحتت
@@ -272,9 +275,8 @@ function rodHTML(P, bar, title) {
   return h;
 }
 function optHTML(plans) {
-  return plans.map(g => `<div class="card pw"><h2>${t('color')}: ${esc(g.name) || t('noColor')}</h2>${rodHTML(g.F, g.bf, t('frameRod'))}</div>`).join('')
-    + (plans.inl ? `<div class="card pw"><h2>${t('inlAll')}</h2>${rodHTML(plans.inl, plans.bi, t('inlRod'))}</div>` : '')
-    + `<p><b>${t('totalRods')}:</b> ${t('frameRod')} ${plans.reduce((a, g) => a + g.F.count, 0)} · ${t('inlRod')} ${plans.inl ? plans.inl.count : 0}</p>`;
+  return plans.map(g => `<div class="card pw"><h2>${t('color')}: ${esc(g.name) || t('noColor')}</h2>${rodHTML(g.F, g.bf, t('frameRod'))}${rodHTML(g.I, g.bi, t('inlRod'))}</div>`).join('')
+    + `<p><b>${t('totalRods')}:</b> ${t('frameRod')} ${plans.reduce((a, g) => a + g.F.count, 0)} · ${t('inlRod')} ${plans.reduce((a, g) => a + g.I.count, 0)}</p>`;
 }
 function viewOpt() {
   const d = dayOf(), o = OPT(), plans = optPlans(d);
@@ -305,7 +307,7 @@ function viewReuse() {
   <div class="chips">${g.list.sort((a, b) => b.len - a.len).map(x => `<span class="tag">${x.len} ${t('cm')} <span class="hint">${esc(x.at || '')}</span> <button class="btn sm" data-rdel="${x.id}">✕</button></span>`).join('')}</div></div>`).join('') : `<p class="hint">${t('empty')}</p>`}</section>`;
 }
 function bindReuse() {
-  $('rAdd').onclick = () => { const len = +$('rLen').value, n = Math.max(1, +$('rN').value || 1); if (!(len > 0)) return; const add = [...Array(n)].map(() => ({ id: uid(), prof: $('rProf').value, color: $('rProf').value === 'F' ? $('rCol').value.trim() : '', len, at: today() })); saveStock([...STOCK(), ...add]); render(); };
+  $('rAdd').onclick = () => { const len = +$('rLen').value, n = Math.max(1, +$('rN').value || 1); if (!(len > 0)) return; const add = [...Array(n)].map(() => ({ id: uid(), prof: $('rProf').value, color: $('rCol').value.trim(), len, at: today() })); saveStock([...STOCK(), ...add]); render(); };
   document.querySelectorAll('[data-rdel]').forEach(b => (b.onclick = () => { saveStock(STOCK().filter(x => x.id !== b.dataset.rdel)); render(); }));
   document.querySelectorAll('[data-o]').forEach(el => (el.onchange = () => { const v = Object.assign({}, store.prices?.values || {}); v.opt = Object.assign(OPT(), { [el.dataset.o]: +el.value || 0 }); store.prices = { values: v, updatedAt: Date.now() }; store.savePrices(); syncSoon(); }));
 }
