@@ -1,9 +1,9 @@
 import { T, LANGS, RTL } from './i18n.js';
-import { calc, cost, PRICE_DEFAULTS, tcode } from './engine.js';
+import { calc, cost, PRICE_DEFAULTS, tcode, MATS, FORM, FORM_DEFAULTS, setForm } from './engine.js';
 import { HISTORY } from './history.js';
 import { store, uid } from './store.js';
 import { initSync, signIn, syncSoon, syncNow, pending, isLinked } from './sync-drive.js';
-const VER = 'v29';
+const VER = 'v30';
 import { draw2d, draw3d } from './viz.js';
 import { printSheets as ps } from './print.js';
 const printSheets = (h, ti) => ps(h, ti, SET());
@@ -15,7 +15,13 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 const r2 = x => Math.round(x * 100) / 100;
 const U = Object.assign({ lang: 'ar', view: 'calc', cur: null, showCost: false, mode: '2', A: 1, q: '', withCost: false, day: '', dayCost: true }, store.ui);
 delete U.signedIn; delete U.lastSync; delete U.sentAt; // دول بتوع المزامنة، مش بتوع الشاشة
-const t = k => T[U.lang][k] ?? T.ar[k] ?? k;
+const t = k => T[U.lang][k] ?? T.ar[k] ?? MATS[k]?.name ?? k;
+const matIds = () => Object.keys(MATS);
+// المعادلات المحفوظة (بتتزامن): أرقام الخصومات والفتحات والخيط + الخامات
+const FORMV = () => store.prices?.values?.form || {};
+function applyForm() { setForm(FORMV()); }
+applyForm();
+function saveForm(patch) { const v = Object.assign({}, store.prices?.values || {}); v.form = Object.assign({}, FORMV(), patch); store.prices = { values: v, updatedAt: Date.now() }; store.savePrices(); applyForm(); syncSoon(); }
 const saveUI = () => { Object.assign(store.ui, U); store.saveUI(); };
 const P = () => Object.assign({}, PRICE_DEFAULTS, store.prices?.values || {});
 // إعدادات بتتزامن (اسم الورشة، اللوجو، العملة) + إعدادات الجهاز ده بس (الخط، الشكل، اسم الجهاز)
@@ -49,7 +55,7 @@ const sel = (k, vals, lab, val) => `<label>${esc(lab)}<select id="f_${k}" data-k
 const num = (k, st, sty = '') => `<label${sty}>${t(k)}<input id="f_${k}" data-k="${k}" type="number" inputmode="decimal" step="${st}" value="${esc(cur[k])}"></label>`;
 function colorOpts() { return [...new Set(store.live().flatMap(r => [r.color, r.color2]).map(v => (v || '').trim()).filter(Boolean))].slice(-200).map(v => `<option value="${esc(v)}">`).join(''); }
 function form() {
-  const two = cur.type === 'double', mats = ['screen', 'cell', 'curtain', 'blackout'];
+  const two = cur.type === 'double', mats = matIds();
   return `<div class="row">${num('w', 0.1)}${num('h', 0.1)}${num('qty', 1, ' class="sm"')}</div>
   <div class="row">${sel('type', ['single', 'double'], t('type'))}${sel('mat', mats, two ? t('s1') : t('mat'))}${two ? sel('mat2', mats, t('s2'), cur.mat2 || cur.mat) : ''}${two ? sel('motion', ['mid', 'full'], t('motion')) : ''}${sel('inl', ['1', '2'], t('inlN'), String(cur.inl || (two ? 2 : 1)))}
   ${two ? `<label class="chk"><input type="checkbox" id="f_mag" data-k="mag"${cur.mag ? ' checked' : ''}> ${t('mag')}</label>` : ''}</div>
@@ -350,10 +356,42 @@ function bindHist() {
   histList();
 }
 /* ---------- الأسعار ---------- */
-const PK = ['screen', 'cell', 'curtain', 'blackout', 'kit1', 'kit2', 'strip1', 'strip2', 'cordm', 'perim', 'inl', 'mag'];
+const PK_REST = ['kit1', 'kit2', 'strip1', 'strip2', 'cordm', 'perim', 'inl', 'mag'];
+const PKf = () => [...matIds(), ...PK_REST];
 const PL = { cordm: 'cordP', perim: 'perimP', inl: 'inlP', mag: 'magP' };
-function viewPrices() { const p = P(); return `<section class="panel"><h2>${t('prices')}</h2><div class="row">${PK.map(k => `<label>${t(PL[k] || k)}<input type="number" step="0.01" data-p="${k}" value="${p[k]}"></label>`).join('')}</div><p class="hint">${t('pricesNote')}</p></section>`; }
+function viewPrices() { const p = P(); return `<section class="panel"><h2>${t('prices')}</h2><div class="row">${PKf().map(k => `<label>${t(PL[k] || k)}<input type="number" step="0.01" data-p="${k}" value="${p[k]}"></label>`).join('')}</div><p class="hint">${t('pricesNote')}</p></section>`; }
 function bindPrices() { document.querySelectorAll('[data-p]').forEach(el => (el.onchange = () => { const v = P(); v[el.dataset.p] = +el.value || 0; store.prices = { values: v, updatedAt: Date.now() }; store.savePrices(); syncSoon(); })); }
+/* ---------- المعادلات ---------- */
+const FK = [['dW', 'fdW'], ['dL', 'fdL'], ['dI', 'fdI'], ['dS', 'fdS'], ['hole', 'fHole'], ['maxSp', 'fMaxSp'], ['tolSp', 'fTolSp'], ['minN', 'fMinN'], ['cordAdd', 'fCordAdd'], ['cordRound', 'fCordRound']];
+const LOOKS = ['screen', 'cell', 'curtain', 'blackout'];
+let FEX = { type: 'single', mat: 'screen', w: 100, h: 200, qty: 1, motion: 'mid' };
+function viewForm() {
+  const p = P(), base = ['screen', 'cell', 'curtain', 'blackout'];
+  const c = calc(Object.assign({}, FEX, { ov: {} }), samples());
+  return `<section class="panel"><h2>${t('form')}</h2><p class="hint">${t('formNote')}</p>
+  <h3>${t('fPieces')}</h3><div class="row">${FK.map(([k, l]) => `<label class="sm">${t(l)}<input type="number" step="0.1" data-fk="${k}" value="${FORM[k]}"${FORM[k] !== FORM_DEFAULTS[k] ? ' class="chg"' : ''}><span class="hint">${t('fDef')}: ${FORM_DEFAULTS[k]}</span></label>`).join('')}</div>
+  <h3>${t('fMats')}</h3><table><thead><tr><th>${t('mat')}</th><th>${t('fPs')}</th><th>${t('fPrice')} (${CUR()}/${t('m2')})</th><th>${t('fLook')}</th><th></th></tr></thead><tbody>
+  ${matIds().map(id => `<tr><td>${base.includes(id) ? esc(t(id)) : `<input data-mn="${id}" value="${esc(MATS[id].name || '')}">`}</td><td><input type="number" step="0.1" data-mps="${id}" value="${MATS[id].ps}"></td><td><input type="number" step="0.01" data-mpr="${id}" value="${p[id] ?? ''}"></td>
+  <td>${base.includes(id) ? '' : `<select data-ml="${id}">${LOOKS.map(l => opt(l, MATS[id].look, t(l))).join('')}</select>`}</td><td>${base.includes(id) ? '' : `<button class="btn sm danger" data-mdel="${id}">✕</button>`}</td></tr>`).join('')}</tbody></table>
+  <div class="row"><label>${t('fNewMat')}<input id="nmName"></label><label class="sm">${t('fPs')}<input id="nmPs" type="number" step="0.1" value="2.9"></label><label class="sm">${t('fPrice')}<input id="nmPr" type="number" step="0.01"></label><label class="sm">${t('fLook')}<select id="nmLook">${LOOKS.map(l => opt(l, 'curtain', t(l))).join('')}</select></label><button class="btn pri" id="nmAdd">${t('fAdd')}</button></div>
+  <h3>${t('fTry')}</h3><div class="row"><label class="sm">${t('w')}<input type="number" id="fxW" value="${FEX.w}"></label><label class="sm">${t('h')}<input type="number" id="fxH" value="${FEX.h}"></label><label class="sm">${t('type')}<select id="fxT">${['single', 'double'].map(v => opt(v, FEX.type, t(v))).join('')}</select></label><label class="sm">${t('mat')}<select id="fxM">${matIds().map(v => opt(v, FEX.mat, t(v))).join('')}</select></label></div>
+  ${table(FEX, c, false)}<p><b>${t('cost')}:</b> ${r2(cost(FEX, c, p).total).toLocaleString()} ${CUR()}</p>
+  <div class="btns"><button class="btn danger" id="fReset">${t('fReset')}</button></div><p class="hint">${t('fWarn')}</p></section>`;
+}
+function bindForm() {
+  const later = () => setTimeout(render, 0);
+  document.querySelectorAll('[data-fk]').forEach(el => (el.onchange = () => { saveForm({ [el.dataset.fk]: el.value === '' ? undefined : +el.value }); later(); }));
+  const mset = (id, patch) => { const m = Object.assign({}, FORMV().mats || {}); m[id] = Object.assign({}, m[id] || {}, patch); saveForm({ mats: m }); later(); };
+  document.querySelectorAll('[data-mps]').forEach(el => (el.onchange = () => mset(el.dataset.mps, { ps: +el.value })));
+  document.querySelectorAll('[data-mn]').forEach(el => (el.onchange = () => mset(el.dataset.mn, { name: el.value.trim() })));
+  document.querySelectorAll('[data-ml]').forEach(el => (el.onchange = () => mset(el.dataset.ml, { look: el.value })));
+  document.querySelectorAll('[data-mpr]').forEach(el => (el.onchange = () => { const v = P(); v[el.dataset.mpr] = +el.value || 0; store.prices = { values: v, updatedAt: Date.now() }; store.savePrices(); syncSoon(); later(); }));
+  document.querySelectorAll('[data-mdel]').forEach(b => (b.onclick = () => { const id = b.dataset.mdel; if (store.live().some(r => r.mat === id || r.mat2 === id)) { alert(t('fInUse')); return; } confirmBox(t('fDelQ'), () => mset(id, { deleted: true })); }));
+  $('nmAdd').onclick = () => { const name = $('nmName').value.trim(); if (!name) return; const id = 'm_' + uid(); mset(id, { name, ps: +$('nmPs').value || 2.9, look: $('nmLook').value }); const v = P(); v[id] = +$('nmPr').value || 0; store.prices = { values: v, updatedAt: Date.now() }; store.savePrices(); syncSoon(); };
+  $('fxW').onchange = e => { FEX.w = +e.target.value || 100; render(); }; $('fxH').onchange = e => { FEX.h = +e.target.value || 200; render(); };
+  $('fxT').onchange = e => { FEX.type = e.target.value; FEX.mat2 = FEX.mat; render(); }; $('fxM').onchange = e => { FEX.mat = e.target.value; FEX.mat2 = e.target.value; render(); };
+  $('fReset').onclick = () => confirmBox(t('fResetQ'), () => { const keepMats = Object.fromEntries(Object.entries(FORMV().mats || {}).filter(([id]) => id.startsWith('m_'))); const v = Object.assign({}, store.prices?.values || {}); v.form = { mats: keepMats }; store.prices = { values: v, updatedAt: Date.now() }; store.savePrices(); applyForm(); syncSoon(); render(); });
+}
 /* ---------- الإعدادات ---------- */
 function viewSet() {
   const S = SET(), o = (k, v, l) => opt(v, U[k] || '', l);
@@ -385,8 +423,9 @@ function bindSet() {
 }
 /* ---------- إكسيل (CSV) ---------- */
 const COLS = ['cust', 'date', 'w', 'h', 'qty', 'type', 'mat', 'mat2', 'motion', 'mag', 'inl', 'color', 'color2', 'room', 'note', 'done'];
-const AR = { type: ['single', 'double'], mat: ['screen', 'cell', 'curtain', 'blackout'], mat2: ['screen', 'cell', 'curtain', 'blackout'], motion: ['mid', 'full'] };
+const ARf = () => ({ type: ['single', 'double'], mat: matIds(), mat2: matIds(), motion: ['mid', 'full'] });
 function csvExport(recs, name) {
+  const AR = ARf();
   const q = v => { v = String(v ?? ''); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
   const head = COLS.map(k => t('col_' + k)).concat(t('cost'));
   const s = samples(), lines = recs.map(r => COLS.map(k => AR[k] ? t(r[k] || AR[k][0]) : k === 'mag' || k === 'done' ? (r[k] ? '✓' : '') : k === 'inl' ? (r.inl || (r.type === 'double' ? 2 : 1)) : r[k]).concat(r2(cost(r, calc(r, s), P()).total)));
@@ -395,9 +434,10 @@ function csvExport(recs, name) {
 }
 function csvParse(txt) { const rows = [[]]; let f = '', q = false; txt = txt.replace(/^\ufeff/, ''); for (let i = 0; i < txt.length; i++) { const ch = txt[i]; if (q) { if (ch === '"' && txt[i + 1] === '"') { f += '"'; i++; } else if (ch === '"') q = false; else f += ch; } else if (ch === '"') q = true; else if (ch === ',' || ch === ';' || ch === '\t') { rows[rows.length - 1].push(f); f = ''; } else if (ch === '\n') { rows[rows.length - 1].push(f.replace(/\r$/, '')); f = ''; rows.push([]); } else f += ch; } rows[rows.length - 1].push(f); return rows.filter(r => r.some(x => x.trim())); }
 function csvImport(txt) {
+  const AR = ARf();
   const rows = csvParse(txt); if (rows.length < 2) return 0;
   const names = {}; COLS.forEach(k => Object.values(T).forEach(L => (names[(L['col_' + k] || '').trim()] = k)));
-  const idx = rows[0].map(h => names[h.trim()]), back = {}; Object.values(T).forEach(L => Object.entries(L).forEach(([k, v]) => (back[String(v).trim()] = k)));
+  const idx = rows[0].map(h => names[h.trim()]), back = {}; Object.values(T).forEach(L => Object.entries(L).forEach(([k, v]) => (back[String(v).trim()] = k))); Object.entries(MATS).forEach(([id, m]) => { if (m.name) back[m.name.trim()] = id; });
   const custIds = {}; let n = 0;
   rows.slice(1).forEach(cells => { const r = blank(); idx.forEach((k, j) => { if (!k) return; let v = (cells[j] || '').trim(); if (AR[k]) v = AR[k].includes(back[v]) ? back[v] : AR[k].includes(v) ? v : AR[k][0]; else if (['w', 'h', 'qty', 'inl'].includes(k)) v = +v.replace(',', '.') || ''; else if (k === 'mag' || k === 'done') v = v ? (k === 'done' ? Date.now() : true) : (k === 'done' ? 0 : false); r[k] = v; });
     if (!valid(r)) return; if (!r.date) r.date = today(); const ck = (r.cust || '') + '|' + r.date; r.custId = custIds[ck] || (custIds[ck] = (store.live().find(x => x.cust === r.cust && x.date === r.date) || {}).custId || uid()); if (r.type === 'single') r.inl = r.inl === 2 ? 2 : ''; store.upsert(r); n++; });
@@ -432,15 +472,15 @@ let syncState = 'off';
 function syncText(s) { const n = pending(); return t(STAT[s]) + (n && s === 'err' ? ` · ${n} ${t('notSynced')}` : ''); }
 function status(s) { syncState = s; const e = $('sync'); if (e) { e.textContent = syncText(s); e.className = 'sync ' + s; } const b = $('bLogin'); if (b) b.hidden = isLinked(); if (s === 'ok' && arguments[1] && U.view !== 'calc') render(); }
 function render() {
-  applyLook();
+  applyLook(); applyForm();
   document.documentElement.lang = U.lang; document.documentElement.dir = RTL.includes(U.lang) ? 'rtl' : 'ltr';
   $('hdr').innerHTML = `<div><h1>${t('title')}</h1><span id="sync" class="sync ${syncState}">${syncText(syncState)}</span> <span class="hint">${VER}</span></div>
-  <nav>${['calc', 'day', 'opt', 'reuse', 'hist', 'prices', 'set', 'dev'].map(v => `<button data-v="${v}" aria-pressed="${U.view === v}">${t(v)}</button>`).join('')}
+  <nav>${['calc', 'day', 'opt', 'reuse', 'hist', 'prices', 'form', 'set', 'dev'].map(v => `<button data-v="${v}" aria-pressed="${U.view === v}">${t(v)}</button>`).join('')}
   <button id="bLogin"${isLinked() ? ' hidden' : ''}>${t('login')}</button></nav>`;
   $('hdr').querySelectorAll('[data-v]').forEach(b => (b.onclick = () => { if (U.view === 'calc' && b.dataset.v !== 'calc') { flush(); cur = blank(); U.cur = null; } U.view = b.dataset.v; saveUI(); render(); syncNow(); }));
   $('bLogin').onclick = () => signIn();
   $('sync').onclick = () => syncNow();
-  const v = { calc: [viewCalc, bindCalc], day: [viewDay, bindDay], reuse: [viewReuse, bindReuse], set: [viewSet, bindSet], opt: [viewOpt, bindOpt], hist: [viewHist, bindHist], prices: [viewPrices, bindPrices], dev: [viewDev, () => {}] }[U.view] || [viewCalc, bindCalc];
+  const v = { calc: [viewCalc, bindCalc], day: [viewDay, bindDay], form: [viewForm, bindForm], reuse: [viewReuse, bindReuse], set: [viewSet, bindSet], opt: [viewOpt, bindOpt], hist: [viewHist, bindHist], prices: [viewPrices, bindPrices], dev: [viewDev, () => {}] }[U.view] || [viewCalc, bindCalc];
   $('app').innerHTML = v[0](); v[1]();
 }
 render();

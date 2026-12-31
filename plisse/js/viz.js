@@ -5,16 +5,17 @@ export const FAB = { screen: '#7d8590', cell: '#565e68', curtain: '#efe6d2', bla
 const NAMED = { 'أبيض': '#f4f2ec', 'ابيض': '#f4f2ec', white: '#f4f2ec', wit: '#f4f2ec', 'أسود': '#232427', 'اسود': '#232427', black: '#232427', zwart: '#232427', 'رمادي': '#8b919a', 'رصاصي': '#8b919a', 'سلفر': '#b8bcc2', 'فضي': '#b8bcc2', gray: '#8b919a', grey: '#8b919a', grijs: '#8b919a', 'بيج': '#d2bf9a', beige: '#d2bf9a', 'كريمي': '#ece0c4', 'كريم': '#ece0c4', cream: '#ece0c4', 'بني': '#6b4a33', brown: '#6b4a33', bruin: '#6b4a33', 'أزرق': '#4f6fa8', 'ازرق': '#4f6fa8', 'كحلي': '#27365a', blue: '#4f6fa8', blauw: '#4f6fa8', 'أخضر': '#5d8a5a', 'اخضر': '#5d8a5a', green: '#5d8a5a', groen: '#5d8a5a', 'أحمر': '#a8423b', 'احمر': '#a8423b', red: '#a8423b', rood: '#a8423b', 'نبيتي': '#6e2430', 'رملي': '#c9b48a', 'زيتي': '#6b6b3a', 'موف': '#8a6aa0', 'بمبي': '#e3a6b8', 'وردي': '#e3a6b8', 'اصفر': '#d9b84a', 'أصفر': '#d9b84a', 'برتقالي': '#d98a3a', 'دهبي': '#c9a44a', 'ذهبي': '#c9a44a', 'شامبين': '#e2cfa8', 'خشبي': '#a87443', 'انثراسيت': '#3d4147', 'أنثراسيت': '#3d4147', anthracite: '#3d4147', antraciet: '#3d4147' };
 function named(txt) { const v = String(txt || '').trim().toLowerCase(); if (!v) return null; if (/^#[0-9a-f]{3,6}$/.test(v)) return v; if (NAMED[v]) return NAMED[v]; for (const k of Object.keys(NAMED)) if (v.includes(k)) return NAMED[k]; return null; }
 export const FRAMES = { white: '#f4f4f2', gray: '#8a8f96', black: '#232427', brown: '#6b4a2f', wood: '#a87443' };
-const col = (m, txt) => named(txt) || FAB[m];
-const mesh = m => m === 'screen' || m === 'cell';
+const lk = m => (FAB[m] ? m : MATS[m]?.look || 'curtain');
+const col = (m, txt) => named(txt) || FAB[lk(m)];
+const mesh = m => lk(m) === 'screen' || lk(m) === 'cell';
 const OP = { screen: 0.5, cell: 0.68, curtain: 0.88, blackout: 1 };
 export function sashes(w, c, A) {
   const Wo = c.Wo, st = (x, ps = 2.9) => Math.max(2, x * 0.11 * ps), m1 = w.mat, m2 = w.mat2 || w.mat;
-  const a = { p: c.pl, ps: MATS[m1].ps, col: col(m1, w.color), sc: mesh(m1), op: OP[m1] };
-  if (w.type === 'single') { const s = st(c.pl, MATS[m1].ps); return [{ x0: 0, x1: s + A * (Wo - s), ...a }]; }
-  const b = { p: c.pl2, ps: MATS[m2].ps, col: col(m2, w.color2), sc: mesh(m2), op: OP[m2] }, s = st(c.pl, MATS[m1].ps);
+  const a = { p: c.pl, ps: (MATS[m1]?.ps || 2.9), col: col(m1, w.color), sc: mesh(m1), op: OP[lk(m1)] };
+  if (w.type === 'single') { const s = st(c.pl, (MATS[m1]?.ps || 2.9)); return [{ x0: 0, x1: s + A * (Wo - s), ...a }]; }
+  const b = { p: c.pl2, ps: (MATS[m2]?.ps || 2.9), col: col(m2, w.color2), sc: mesh(m2), op: OP[lk(m2)] }, s = st(c.pl, (MATS[m1]?.ps || 2.9));
   if (w.motion === 'mid') { const e = s + A * (Wo / 2 - s); return [{ x0: 0, x1: e, ...a }, { x0: Wo, x1: Wo - e, ...b }]; }
-  const s2 = st(c.pl2, MATS[m2].ps); return [{ x0: 0, x1: s + A * (Wo - s2 - s), ...a }, { x0: Wo, x1: Wo - s2, ...b }];
+  const s2 = st(c.pl2, (MATS[m2]?.ps || 2.9)); return [{ x0: 0, x1: s + A * (Wo - s2 - s), ...a }, { x0: Wo, x1: Wo - s2, ...b }];
 }
 export function draw2d(svg, w, c, A, cmLabel) {
   const F = 6, Wo = c.Wo, H = c.H, fc = FRAMES.white, o = 20 + F;
