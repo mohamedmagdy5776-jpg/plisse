@@ -6,7 +6,7 @@ Hosted on GitHub Pages: https://mohamedmagdy5776-jpg.github.io/plisse/plisse/ �
 ## Every change — checklist
 1. Bump `VER` in `js/app.js` (shown in the header, e.g. `v31`) **and** `const V = 'plisse-vNN'` in `sw.js` (same number). Without this phones keep the old cached version.
 2. New JS/asset files must be added to the `FILES` list in `sw.js` (offline cache).
-3. Run tests: `npm test` (engine, optimize, sync, chat, diag — all ✓).
+3. Run tests: `npm test` (engine, optimize, sync, chat, diag, code — all ✓).
 4. Check in a browser (`npx serve -l 8080 .` inside `plisse/`), RTL Arabic + phone width ~360px.
 5. Commit with a short message, push to `main`.
 Never commit secrets: the Apps Script KEY / `apps-script/Code.gs` is NOT in the repo and must stay out.
@@ -20,6 +20,8 @@ Never commit secrets: the Apps Script KEY / `apps-script/Code.gs` is NOT in the 
 - `js/store.js` — localStorage records (one record = one window, `custId` groups a customer). Fields include `done`, `offF` (offcuts processed), `color`, `color2`, `inl`, `ov` (manual overrides n/cord/pl = learning signal), `by` (device name).
 - `js/sync-drive.js` — sync through Google Apps Script web app (no Google sign-in). Device links once via `<app>/#link=<url>|<KEY>`. Server merges under LockService and makes a daily backup.
 - `js/diag.js` — problem log (`plisse.diag`, last 20, no customer data, links stripped). Developer mode = 5 taps on the version number (`U.devMode`, per device; hidden, not protected). Each device publishes one record `{id:'dev_*', kind:'dev', deleted:true}` through the normal sync; it must stay `deleted` and without w/h so older versions ignore it.
+- `js/code.js` — code view in developer mode: file list, search, link to GitHub's editor. Read-only by design (the site is public, no GitHub key). A new JS file must be added to its `FILES` with a description in `cdF` (i18n), checked by `tests/code.test.js`.
+- Developer mode also explains the cutting (OR) and the learning (ML) with live numbers (`orHTML`, `mlHTML` in app.js, texts `or*`/`ml*` in i18n). If the algorithm changes, update those texts; votes come from `explainN`/`explainCord` in engine.js, so they always match.
 - `js/viz.js` 2D/3D drawing (three.js r128 vendored) · `js/print.js` print/PDF · `js/i18n.js` ar/en/nl strings (add every new key to all three).
 - `js/chat.js` — rule-based request parser for the chat tab (Arabic, some en/nl; no AI, nothing leaves the device). Pure: text → intent. Replies live in `app.js` (`chatReply`); anything that changes data waits for a confirm button. New phrasing = add a case to `tests/chat.test.js`.
 - `ai/learn.js` — optional Node script producing `expertise.json`.

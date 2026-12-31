@@ -1,2 +1,2 @@
 { "name": "plisse", "version": "1.0.0", "private": true, "type": "module",
-  "scripts": { "learn": "node ai/learn.js", "serve": "npx --yes serve -l 8080 .", "test": "node tests/engine.test.js && node tests/optimize.test.js && node tests/sync.test.js && node tests/chat.test.js && node tests/diag.test.js" } }
+  "scripts": { "learn": "node ai/learn.js", "serve": "npx --yes serve -l 8080 .", "test": "node tests/engine.test.js && node tests/optimize.test.js && node tests/sync.test.js && node tests/chat.test.js && node tests/diag.test.js && node tests/code.test.js" } }

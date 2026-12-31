@@ -1,0 +1,13 @@
+import fs from 'node:fs';
+import { FILES, editUrl, search } from '../js/code.js';
+let ok = 0, bad = 0; const T = (n, c) => { c ? ok++ : bad++; if (!c) console.log('✗ ' + n); };
+const root = new URL('../', import.meta.url), texts = FILES.map(f => [f, fs.existsSync(new URL(f, root)) ? fs.readFileSync(new URL(f, root), 'utf8') : '']);
+T('كل الملفات موجودة', texts.every(x => x[1]));
+const js = fs.readdirSync(new URL('js/', root)).filter(f => f.endsWith('.js'));
+T('مفيش ملف ناقص من القايمة', js.every(f => FILES.includes('js/' + f)));
+const sw = texts.find(x => x[0] === 'sw.js')[1]; T('كل ملفات js في sw.js', js.every(f => sw.includes(`'js/${f}'`)));
+T('لينك التعديل', editUrl('js/app.js') === 'https://github.com/mohamedmagdy5776-jpg/plisse/edit/main/plisse/js/app.js');
+const r = search(texts, 'أقصى استفادة'); T('البحث بيلاقي اسم التبويب', r.some(x => x.f === 'js/i18n.js' && x.hit === 'أقصى استفادة'));
+T('كلمة مش موجودة', search([['a', 'b']], 'zz').length === 0); T('حرف واحد مابيدورش', search(texts, 'a').length === 0);
+T('أكتر من نتيجة في السطر', search([['a', 'xx yy xx']], 'xx').length === 2);
+console.log(`${ok} ✓  ${bad} ✗`); process.exit(bad ? 1 : 0);
