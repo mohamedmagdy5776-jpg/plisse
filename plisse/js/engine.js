@@ -47,7 +47,7 @@ export function suggestCord(Wo, H, tc, samples) {
 
 // w = {type:'single'|'double', mat, mat2, motion:'mid'|'full', mag, w, h, qty, ov:{n,cord,pl}}
 // لو الشباك «تم» وأرقامه متثبتة: بيرجّع الأرقام اللي اتعمل بيها، مهما التعلّم أو المعادلات اتغيروا
-export function calc(w, samples) { return isFrozen(w) ? thaw(w) : calcLive(w, samples); }
+export function calc(w, samples) { return isFrozen(w) ? thaw(w) : w.done && w.fz ? amend(w, samples) : calcLive(w, samples); }
 function calcLive(w, samples) {
   const Wo = +w.w || 0, H = +w.h || 0, q = +w.qty || 1, two = w.type === 'double', sets = two ? 2 : 1, inlN = +w.inl || sets, tc = tcode(w); // inlN: عدد أعواد inL في الشباك (1 أو 2)
   const sn = suggestN(H, tc, samples), n = Math.max(FORM.minN, w.ov?.n || sn.n), av = H - FORM.hole;
@@ -69,7 +69,7 @@ function rates(w, P) {
   return [two ? (pr(w.mat) + pr(w.mat2 || w.mat)) / (w.motion === 'mid' ? 2 : 1) : pr(w.mat), P['kit' + k], P.cordm, P.mag, P['strip' + k], P.perim, P.inl];
 }
 export function cost(w, c, P) {
-  const two = w.type === 'double', [fabRate, kit, cordm, mag, strip, perim, inl] = isFrozen(w) ? w.fz.p : rates(w, P);
+  const two = w.type === 'double', [fabRate, kit, cordm, mag, strip, perim, inl] = heldRates(w, P);
   const lines = [];
   const add = (key, qty, unit, price) => lines.push({ key, qty, unit, price, total: qty * price });
   add('fabric', c.area, 'm2', fabRate);                                   // الخامة بالمتر المربع
@@ -87,9 +87,28 @@ export function cost(w, c, P) {
 const stamp = w => { const two = w.type === 'double', o = w.ov || {}; return [+w.w || 0, +w.h || 0, +w.qty || 1, two ? 2 : 1, w.mat, two ? (w.mat2 || w.mat) : '', two ? w.motion : '', two && w.mag ? 1 : 0, +w.inl || (two ? 2 : 1), o.n || 0, o.cord || 0, o.pl || 0].join('|'); };
 export const isFrozen = w => !!(w.done && w.fz && w.fz.k === stamp(w));
 export function freeze(w, samples, P) {
-  const c = calcLive(w, samples);
-  w.fz = { k: stamp(w), v: [c.n, c.nsrc, c.sp, c.av, c.over35 ? 1 : 0, c.longLen, c.base, c.cd, c.pl, c.pl2, ...c.rows.map(r => r[1])], p: rates(w, P) };
+  const c = calc(w, samples), p = heldRates(w, P);
+  w.fz = { k: stamp(w), v: [c.n, c.nsrc, c.sp, c.av, c.over35 ? 1 : 0, c.longLen, c.base, c.cd, c.pl, c.pl2, ...c.rows.map(r => r[1])], p };
   return w;
+}
+// تعديل شباك «تم»: اللي إنت عدّلته بس هو اللي يتغير، والباقي يفضل زي ما اتثبت
+const same = (a, b, ...ix) => ix.every(i => a[i] === b[i]);
+function heldRates(w, P) {
+  const now = rates(w, P); if (!w.done || !w.fz) return now;
+  const a = w.fz.k.split('|'), b = stamp(w).split('|'), type = same(a, b, 3), fab = type && same(a, b, 4, 5, 6);
+  return w.fz.p.map((old, i) => (i === 0 ? fab : i === 1 || i === 4 ? type : true) ? old : now[i]);
+}
+function amend(w, samples) {
+  const a = w.fz.k.split('|'), b = stamp(w).split('|'), live = calcLive(w, samples);
+  if (!same(a, b, 0, 1, 3)) return live; // المقاس أو النوع اتغير: حساب جديد
+  const c = thaw(w), o = w.ov || {}, mats = same(a, b, 4, 5, 6), S = c.sets * c.q;
+  const pick = (i, k, f) => (+o[k] ? +o[k] : a[i] !== '0' ? live[f] : c[f]); // كان متصلّح بالإيد واتشال التصليح: نرجع للاقتراح
+  c.nsrc = o.n ? 'edit' : a[9] !== '0' ? live.nsrc : c.nsrc;
+  const n = Math.max(FORM.minN, pick(9, 'n', 'n')); if (n !== c.n) { c.n = n; c.sp = Math.floor(c.av / n * 10) / 10; c.over35 = c.sp > FORM.maxSp; }
+  c.N = c.n + 1; c.nLong = Math.floor(c.N / 2) * S; c.nShort = (c.N % 2) * S;
+  c.longLen = pick(10, 'cord', 'longLen'); c.shortLen = c.longLen / 2;
+  c.pl = mats ? pick(11, 'pl', 'pl') : live.pl; if (!mats) c.pl2 = live.pl2;
+  return c;
 }
 function thaw(w) {
   const [n, nsrc, sp, av, over, longLen, base, cd, pl, pl2, W, L, I, S] = w.fz.v, Wo = +w.w || 0, H = +w.h || 0, q = +w.qty || 1, sets = w.type === 'double' ? 2 : 1, inlN = +w.inl || sets, N = n + 1;

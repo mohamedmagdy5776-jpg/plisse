@@ -14,6 +14,12 @@ for (const base of [{ type: 'single', mat: 'screen', w: 90, h: 207, qty: 2, ov: 
   eq(JSON.stringify(calc(r, H.concat(fix))) === JSON.stringify(live), 1, 'frozen calc'); eq(cost(r, calc(r, H), P2).total, tot, 'frozen cost');
   eq(isFrozen({ ...r, note: 'x' }), 1, 'note keeps freeze'); eq(isFrozen({ ...r, h: 210 }), 0, 'new size drops freeze'); eq(isFrozen({ ...r, done: 0 }), 0, 'undo drops freeze'); setForm();
 }
+// تعديل شباك «تم»: بيتغير اللي اتعدل بس، وبأسعار يومها
+{ const r = freeze({ type: 'single', mat: 'screen', w: 90, h: 207, qty: 1, ov: {}, done: 1 }, H, P), c0 = calc(r, H), S7 = H.concat([[90, 207, 0, 7, 0, 1]]), P2 = { ...P, perim: 999, cell: 1 };
+  const e = { ...r, ov: { cord: 700 } }, c1 = calc(e, S7); eq(c1.n, c0.n, 'edit cord keeps n'); eq(c1.longLen, 700, 'edited cord');
+  eq(cost(e, c1, P2).lines.find(l => l.key === 'perim').price, P.perim, 'edit keeps old price'); freeze(e, S7, P2); eq(isFrozen(e), 1, 're-frozen'); eq(calc(e, H).longLen, 700, 're-frozen cord');
+  eq(calc({ ...e, ov: {} }, H).longLen, c0.longLen, 'clear cord fix'); const q = { ...r, qty: 2 }; eq(calc(q, S7).nLong, 2 * c0.nLong, 'edit qty');
+  const m = { ...r, mat: 'cell' }; eq(cost(m, calc(m, H), P2).lines[0].price, 1, 'new material uses its price'); const h = { ...r, h: 100 }; eq(calc(h, H).rows[1][1], 94, 'new size recalculated'); }
 // التعلّم: آخر تصليح بالإيد يكسب حتى لو قبله شبابيك كتير بنفس الارتفاع
 const olds = Array(10).fill([90, 207, 0, 6, 0, 0]), F = (n, d = 0, f = 1) => [90, 207, 0, n, d, f];
 eq(suggestN(207, 0, H.concat(olds, [F(7)])).n, 7, 'one fix wins'); eq(suggestN(207, 0, H.concat(olds, [F(7), F(6)])).n, 6, 'latest fix wins'); eq(suggestN(100, 0, H.concat([F(7)])).n, 3, 'far height untouched');

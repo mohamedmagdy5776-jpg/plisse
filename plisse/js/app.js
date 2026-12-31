@@ -102,6 +102,7 @@ function viewCalc() {
   return `<section class="panel">
   <div class="row"><label class="grow">${t('name')}<input id="f_cust" list="dlCust" autocomplete="off" value="${esc(cur.cust)}"><datalist id="dlCust">${[...new Set(store.live().map(r => (r.cust || '').trim()).filter(Boolean))].slice(-300).map(v => `<option value="${esc(v)}">`).join('')}</datalist></label><label>${t('phone')}<input id="f_phone" type="tel" inputmode="tel" dir="ltr" autocomplete="off" value="${esc(cur.phone)}"></label><label class="sm">${t('date')}<input id="f_date" type="date" value="${esc(cur.date)}"></label></div>
   <p class="hint">${wins.length ? `${idx < 0 ? wins.length + 1 : idx + 1} / ${Math.max(wins.length, idx < 0 ? wins.length + 1 : wins.length)}` : ''} <span id="savedTag" class="tag" hidden>${t('saved')} ✓</span></p>
+  ${cur.done ? `<p class="hint"><span class="tag okk">✓</span> ${t('doneEdit')}</p>` : ''}
   ${form()}
   <div id="out"></div>
   <div class="btns"><button class="btn pri" id="bNewWin">${t('newWin')}</button><button class="btn" id="bDup">${t('dup')}</button><button class="btn" id="bNewCust">${t('newCust')}</button><button class="btn" id="bCost">${t('showCost')}</button><button class="btn" id="bPdf">${t('pdf')}</button><label class="chk"><input type="checkbox" id="withCost"${U.withCost ? ' checked' : ''}> ${t('withCost')}</label><button class="btn danger" id="bDel">${t('del')}</button></div>
@@ -196,7 +197,7 @@ function summaryHTML(S) {
   ${S.fab.map(x => `<tr><td>${t(x.mat)}</td><td>${esc(x.color) || '—'}</td><td>${r2(x.a)}</td><td>${x.pl.join(' · ')}</td></tr>`).join('')}</tbody></table>`;
 }
 function winCard(r, i, c, withCost) {
-  return `<div class="card pw"><div class="ch"><b>${esc(r.cust || '—')} — ${t('winN')} ${winNo(r)}</b><span class="hint">${specs(r)}</span>${withCost === null ? '' : `<button class="btn sm" data-open="${r.id}">${t('open')}</button><button class="btn sm ${r.done ? '' : 'pri'}" data-done="${r.id}">${r.done ? t('undo') : t('doneB')}</button>`}</div>
+  return `<div class="card pw"><div class="ch"><b>${esc(r.cust || '—')} — ${t('winN')} ${winNo(r)}</b><span class="hint">${specs(r)}</span>${withCost === null ? '' : `<button class="btn sm" data-open="${r.id}">${t(r.done ? 'editDone' : 'open')}</button><button class="btn sm ${r.done ? '' : 'pri'}" data-done="${r.id}">${r.done ? t('undo') : t('doneB')}</button>`}</div>
   ${r.note ? `<p>${esc(r.note)}</p>` : ''}${table(r, c, false)}${withCost !== false ? `<h3>${t('cost')}</h3>${costHTML(r, c)}` : ''}</div>`;
 }
 function viewDay() {
