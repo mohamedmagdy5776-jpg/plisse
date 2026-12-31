@@ -15,10 +15,19 @@ export const PRICE_DEFAULTS = { screen: 55, cell: 95, curtain: 270, blackout: 50
 const ceil10 = x => Math.ceil(x / (FORM.cordRound || 1)) * (FORM.cordRound || 1);
 export const tcode = w => (w.type === 'single' ? 0 : 2);
 
-// samples = [[العرض, الارتفاع, النوع, عدد المسافات, فرق الخيط], ...] — من ملف الخبرة (الـ AI) أو من الدفتر
+// samples = [[العرض, الارتفاع, النوع, عدد المسافات, فرق الخيط, تصليح؟], ...] مرتبة من الأقدم للأحدث — من ملف الخبرة (الـ AI) أو من الدفتر
+// تصليح: 0 = لا · 1 = المسافات اتصلّحت بالإيد · 2 = الخيط · 3 = الاتنين
+export const FIX_N = 1, FIX_CORD = 2;
+export const fixFlag = r => (r.ov?.n ? FIX_N : 0) | (r.ov?.cord ? FIX_CORD : 0);
+// الأقرب الأول، ولو نفس القرب: الأحدث الأول
+const nearest = list => list.sort((a, b) => a[0] - b[0] || b[2] - a[2]);
 export function suggestN(H, tc, samples) {
   const av = H - FORM.hole;
-  const near = samples.map(r => [Math.abs(r[1] - H) + (r[2] === tc ? 0 : 1.5), r]).sort((a, b) => a[0] - b[0]).slice(0, 7).filter(x => x[0] <= 6);
+  const all = nearest(samples.map((r, i) => [Math.abs(r[1] - H) + (r[2] === tc ? 0 : 1.5), r, i]));
+  // تصليح بالإيد لنفس النوع وفي حدود 1 سم: آخر تصليح يكسب على طول
+  const fx = all.find(([d, r]) => (r[5] & FIX_N) && r[2] === tc && d <= 1);
+  if (fx && fx[1][3] >= FORM.minN && av / fx[1][3] <= FORM.tolSp) return { n: fx[1][3], src: 'exp' };
+  const near = all.slice(0, 7).filter(x => x[0] <= 6);
   if (near.length >= 3) {
     const c = {};
     near.forEach(([d, r]) => { const n = Math.round(r[3] * av / (r[1] - FORM.hole)); c[n] = (c[n] || 0) + 1 / (1 + d); });
@@ -28,7 +37,8 @@ export function suggestN(H, tc, samples) {
   return { n: Math.max(FORM.minN, Math.ceil(av / FORM.maxSp)), src: 'formula' };
 }
 export function suggestCord(Wo, H, tc, samples) {
-  const near = samples.map(r => [Math.abs(r[0] - Wo) / 2 + Math.abs(r[1] - H) / 4 + (r[2] === tc ? 0 : 2), r[4]]).sort((a, b) => a[0] - b[0]).slice(0, 5).filter(x => x[0] <= 6);
+  // الدفتر مابيفيدش في الخيط (المعادلة لوحدها أدق)، فبنمشي بالمعادلة لحد ما يبقى فيه 3 تصليحات بالإيد متفقين
+  const near = nearest(samples.map((r, i) => [Math.abs(r[0] - Wo) / 2 + Math.abs(r[1] - H) / 4 + (r[2] === tc ? 0 : 2), r[4], i, r[5]]).filter(x => x[3] & FIX_CORD)).slice(0, 5).filter(x => x[0] <= 6);
   if (near.length < 3) return 0;
   const c = {}; near.forEach(([, v]) => (c[v] = (c[v] || 0) + 1));
   const [v, k] = Object.entries(c).sort((a, b) => b[1] - a[1])[0];
@@ -36,7 +46,9 @@ export function suggestCord(Wo, H, tc, samples) {
 }
 
 // w = {type:'single'|'double', mat, mat2, motion:'mid'|'full', mag, w, h, qty, ov:{n,cord,pl}}
-export function calc(w, samples) {
+// لو الشباك «تم» وأرقامه متثبتة: بيرجّع الأرقام اللي اتعمل بيها، مهما التعلّم أو المعادلات اتغيروا
+export function calc(w, samples) { return isFrozen(w) ? thaw(w) : calcLive(w, samples); }
+function calcLive(w, samples) {
   const Wo = +w.w || 0, H = +w.h || 0, q = +w.qty || 1, two = w.type === 'double', sets = two ? 2 : 1, inlN = +w.inl || sets, tc = tcode(w); // inlN: عدد أعواد inL في الشباك (1 أو 2)
   const sn = suggestN(H, tc, samples), n = Math.max(FORM.minN, w.ov?.n || sn.n), av = H - FORM.hole;
   const sp = Math.floor(av / n * 10) / 10, N = n + 1, L = H - FORM.dL;
@@ -52,17 +64,38 @@ export function calc(w, samples) {
 }
 
 // تكلفة التصنيع بس (الربح بيتحسب بره البرنامج)
+function rates(w, P) {
+  const two = w.type === 'double', k = two ? 2 : 1, pr = m => +P[m] || 0;
+  return [two ? (pr(w.mat) + pr(w.mat2 || w.mat)) / (w.motion === 'mid' ? 2 : 1) : pr(w.mat), P['kit' + k], P.cordm, P.mag, P['strip' + k], P.perim, P.inl];
+}
 export function cost(w, c, P) {
-  const two = w.type === 'double', k = two ? 2 : 1;
-  const pr = m => +P[m] || 0, fabRate = two ? (pr(w.mat) + pr(w.mat2 || w.mat)) / (w.motion === 'mid' ? 2 : 1) : pr(w.mat);
+  const two = w.type === 'double', [fabRate, kit, cordm, mag, strip, perim, inl] = isFrozen(w) ? w.fz.p : rates(w, P);
   const lines = [];
   const add = (key, qty, unit, price) => lines.push({ key, qty, unit, price, total: qty * price });
   add('fabric', c.area, 'm2', fabRate);                                   // الخامة بالمتر المربع
-  add('kit', c.q, 'pc', P['kit' + k]);                                     // المجمعات ثابتة للشباك
-  add('cord', (c.nLong * c.longLen + c.nShort * c.shortLen) / 100, 'm', P.cordm); // أمتار الخيط × سعر المتر
-  if (two && w.mag) add('mag', c.H / 100 * c.q, 'm', P.mag);              // المغناطيس على الارتفاع
-  add('strip', c.H / 100 * c.q, 'm', P['strip' + k]);                      // الشريط على الارتفاع
-  add('perim', 2 * (c.Wo + c.H) / 100 * c.q, 'm', P.perim);                // ألومنيوم المحيط من مقاس الشباك (بالهالك)
-  add('inl', c.H / 100 * (c.inlN || c.sets) * c.q, 'm', P.inl);                         // ألومنيوم inL
+  add('kit', c.q, 'pc', kit);                                              // المجمعات ثابتة للشباك
+  add('cord', (c.nLong * c.longLen + c.nShort * c.shortLen) / 100, 'm', cordm); // أمتار الخيط × سعر المتر
+  if (two && w.mag) add('mag', c.H / 100 * c.q, 'm', mag);              // المغناطيس على الارتفاع
+  add('strip', c.H / 100 * c.q, 'm', strip);                      // الشريط على الارتفاع
+  add('perim', 2 * (c.Wo + c.H) / 100 * c.q, 'm', perim);                // ألومنيوم المحيط من مقاس الشباك (بالهالك)
+  add('inl', c.H / 100 * (c.inlN || c.sets) * c.q, 'm', inl);                         // ألومنيوم inL
   return { lines, total: lines.reduce((a, l) => a + l.total, 0) };
+}
+
+// ---------- تثبيت أرقام الشباك بعد «تم» ----------
+// fz = {k: بصمة بيانات الشباك, v: أرقام التقطيع, p: أسعار يومها}. لو بيانات الشباك نفسها اتغيرت، البصمة بتختلف والتثبيت القديم بيتلغي
+const stamp = w => { const two = w.type === 'double', o = w.ov || {}; return [+w.w || 0, +w.h || 0, +w.qty || 1, two ? 2 : 1, w.mat, two ? (w.mat2 || w.mat) : '', two ? w.motion : '', two && w.mag ? 1 : 0, +w.inl || (two ? 2 : 1), o.n || 0, o.cord || 0, o.pl || 0].join('|'); };
+export const isFrozen = w => !!(w.done && w.fz && w.fz.k === stamp(w));
+export function freeze(w, samples, P) {
+  const c = calcLive(w, samples);
+  w.fz = { k: stamp(w), v: [c.n, c.nsrc, c.sp, c.av, c.over35 ? 1 : 0, c.longLen, c.base, c.cd, c.pl, c.pl2, ...c.rows.map(r => r[1])], p: rates(w, P) };
+  return w;
+}
+function thaw(w) {
+  const [n, nsrc, sp, av, over, longLen, base, cd, pl, pl2, W, L, I, S] = w.fz.v, Wo = +w.w || 0, H = +w.h || 0, q = +w.qty || 1, sets = w.type === 'double' ? 2 : 1, inlN = +w.inl || sets, N = n + 1;
+  return {
+    Wo, H, q, sets, inlN, n, nsrc, sp, N, av, over35: !!over,
+    rows: [['W', W, 2 * q], ['L', L, 2 * q], ['inL', I, inlN * q], ['strip', S, 2 * sets * q]],
+    nLong: Math.floor(N / 2) * sets * q, nShort: (N % 2) * sets * q, longLen, shortLen: longLen / 2, cd, base, pl, pl2, area: Wo * H / 1e4 * q
+  };
 }

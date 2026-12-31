@@ -1,6 +1,6 @@
 // المزامنة مع الدرايف عن طريق Google Apps Script (شغال باسم صاحب الدرايف على طول)
 // مفيش تسجيل دخول ولا بيخلص كل ساعة: كل جهاز بيتربط مرة واحدة بلينك الربط
-import { store, mergeRecords } from './store.js';
+import { store, mergeRecords, mergePrices } from './store.js';
 const LK = 'plisse.link';
 let link = (() => { try { return JSON.parse(localStorage.getItem(LK)); } catch { return null; } })(); // {url, key}
 let onStatus = () => {}, busy = false, again = false, timer = null, fails = 0;
@@ -40,7 +40,7 @@ export async function syncNow() {
     if (d.error === 'key') { busy = false; onStatus('badkey'); return; }
     if (d.error) throw new Error(d.error);
     if (d.records?.length) { store.records = mergeRecords(store.records, d.records); store.saveRecords(); }
-    if (d.prices && (!store.prices || (d.prices.updatedAt || 0) > (store.prices.updatedAt || 0))) { store.prices = d.prices; store.savePrices(); }
+    if (d.prices) { const m = mergePrices(store.prices, d.prices); if (m.prices !== store.prices) { store.prices = m.prices; store.savePrices(); } if (m.push) again = true; }
     if (d.expertise) { store.expertise = d.expertise; store.saveExp(); }
     store.ui.lastSync = d.now; store.ui.sentAt = sentAt; store.saveUI(); fails = 0;
     onStatus('ok', d.records?.length);

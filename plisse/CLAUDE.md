@@ -6,7 +6,7 @@ Hosted on GitHub Pages: https://mohamedmagdy5776-jpg.github.io/plisse/plisse/ �
 ## Every change — checklist
 1. Bump `VER` in `js/app.js` (shown in the header, e.g. `v31`) **and** `const V = 'plisse-vNN'` in `sw.js` (same number). Without this phones keep the old cached version.
 2. New JS/asset files must be added to the `FILES` list in `sw.js` (offline cache).
-3. Run tests: `node tests/engine.test.js` and `node tests/optimize.test.js` (all ✓).
+3. Run tests: `npm test` (engine, optimize, sync — all ✓).
 4. Check in a browser (`npx serve -l 8080 .` inside `plisse/`), RTL Arabic + phone width ~360px.
 5. Commit with a short message, push to `main`.
 Never commit secrets: the Apps Script KEY / `apps-script/Code.gs` is NOT in the repo and must stay out.
@@ -29,4 +29,6 @@ Long cord = ceil10(2×(L+Wo+10)) (±10 learned); short = long/2.
 Pleats = ceil(Wo/size) (screen/cell/curtain 2.9, blackout 1); double "mid" = ceil(all/2) per sash, "full" = all per sash; count × qty.
 Cost (EGP): material per m² (double full = sum, mid = average) · kit fixed per window (35/60) · cord metres × 1.25 · magnet height m × 70 · strip height m × 16/32 · perimeter aluminium 2×(Wo+H) m × 64.25 · inL height m × count × 108. Manufacturing cost only (Mo adds profit himself).
 Cutting (أقصى استفادة): bar 650, kerf 0.5 per piece, trim 2 each end. Frame (W+L) and inL are separate profiles, both split by colour (exact colour code text). inL never "two bars together". Customer window numbers are per customer (#1, #2…). Offcuts ≥ 30 cm saved automatically when all windows of a colour that day are marked done; app asks before using an offcut.
-Learning: manual corrections of intervals/cord (weight 2) + windows marked done (weight 1).
+Learning: sample rows are `[Wo, H, type, n, cordDelta, fix]` oldest→newest (`fix` bit 1 = intervals corrected by hand, bit 2 = cord). Intervals: the latest hand correction of the same type within 1 cm wins, else 7 nearest (newest wins ties). Cord: formula, unless 3 hand corrections nearby agree (the notebook does not improve cord).
+Done windows are frozen: `fz` on the record keeps the numbers and prices of that moment (`freeze`/`isFrozen` in engine.js); editing the window's own data re-freezes it.
+Offcuts: always save through `saveStock` — removals are kept in `stockDel` and `mergePrices` (store.js) unions both devices; other prices/settings are newest-wins.

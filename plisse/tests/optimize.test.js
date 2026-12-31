@@ -21,3 +21,11 @@ console.log((pp.bars.every(b => b.x2) ? '✓' : '✗') + ' كل القطع ات�
 console.log((pp.bars.reduce((s, b) => s + b.cuts.length * (b.x2 ? 2 : 1), 0) === 12 ? '✓' : '✗') + ' 12 قطعة طلعت كلها · ' + pp.count + ' عود');
 const odd = planPaired([{ len: 200, label: 'a' }, { len: 200, label: 'b' }, { len: 150, label: 'c' }], {});
 console.log((odd.bars.length === 2 && odd.count === 3 ? '✓' : '✗') + ' القطعة الفردية لوحدها');
+// «مثبت» مايتقالش بحد أدنى غلط لما الوقت يخلص بدري
+import { solveExact } from '../js/exact.js';
+let sd = 5; const rnd = () => (sd = (sd * 1103515245 + 12345) % 2147483648) / 2147483648; let wrong = 0, full = 0;
+for (let i = 0; i < 6; i++) { const q = [...Array(24)].map(() => ({ len: 80 + Math.round(rnd() * 1500) / 10, label: '' })), best = planBars(q); if (!best.proven) continue;
+  for (const ms of [15, 4000]) { const e = await solveExact(q, {}, [], ms); if (e && (e.lb > best.count || (e.proven && e.count > best.count))) wrong++; if (e && ms === 4000 && e.proven) full++; } }
+T('الحد الأدنى عمره ما يعدّي الحل الأحسن', wrong === 0); T('ولما الوقت يكفي بيثبت (' + full + ')', full > 0);
+const cutOff = await solveExact(g, {}, [{ id: 's', len: 300 }], 0.001); T('فضلات + وقت خلص: مش مثبت', !cutOff || !cutOff.proven);
+process.exit(bad ? 1 : 0);

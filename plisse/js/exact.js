@@ -37,7 +37,7 @@ export async function solveExact(pieces, { bar = 650, kerf = 0.5, trim = 2 } = {
   const cols = [], key = new Set(), add = (bin, a) => { const kk = bin + ':' + a.join(','); if (key.has(kk) || !a.some(Boolean)) return false; key.add(kk); cols.push({ bin, a, cost: bins[bin].cost }); return true; };
   types.forEach((t, i) => { const a = types.map(() => 0); a[i] = Math.min(t.d, Math.floor(capNew / t.w)); add(0, a); });
   const H = await highs(), t0 = Date.now();
-  let z = null, it = 0;
+  let z = null, it = 0, full = false; // full: مفيش نمط جديد يحسّن، يعني الحد الأدنى صحيح
   while (Date.now() - t0 < ms * 0.6 && it++ < 300) {
     const r = H.solve(lp(cols, types, bins, false));
     if (r.Status !== 'Optimal') break;
@@ -49,10 +49,11 @@ export async function solveExact(pieces, { bar = 650, kerf = 0.5, trim = 2 } = {
       const vals = b.ub == null ? pi : pi.map((p, i) => p + 1e-7 * types[i].w / b.cap);
       const kn = knapsack(types, vals, b.cap), real = kn.a.reduce((t, n, i) => t + n * pi[i], 0);
       if (real - b.cost + sg > 1e-9 && add(bi, kn.a)) added++; });
-    if (!added) break;
+    if (!added) { full = true; break; }
   }
   if (z == null) return null;
-  const lpBound = Math.max(0, Math.ceil(z + EPS * stock.length - 1e-6));
+  // لو الوقت خلص قبل ما الأنماط تكمل، z مش حد أدنى ومايتبنيش عليه «مثبت»
+  const lpBound = !full ? 0 : Math.max(0, Math.ceil(z + EPS * stock.length - 1e-6));
   // الحل الصحيح (Integer) على الأنماط اللي اتولدت
   const r = H.solve(lp(cols, types, bins, true), { time_limit: Math.max(0.5, (ms - (Date.now() - t0)) / 1000), mip_rel_gap: 0 });
   if (!r.Columns) return null;
@@ -69,5 +70,6 @@ export async function solveExact(pieces, { bar = 650, kerf = 0.5, trim = 2 } = {
   const sb = stockBars.map(b => { const used = b.cuts.reduce((s, c) => s + c.len, 0); return { cuts: b.cuts.sort((x, y) => y.len - x.len), used: r1(used), rest: r1(b.bin.stock.len - trim - used - b.cuts.length * kerf + kerf), stock: b.bin.stock }; });
   const nb = re.count <= newBars.length ? re.bars : newBars.map(b => { const used = b.cuts.reduce((s, c) => s + c.len, 0); return { cuts: b.cuts, used: r1(used), rest: r1(bar - 2 * trim - used - b.cuts.length * kerf + kerf) }; });
   const lb = Math.max(lpBound, stock.length ? 0 : lowerBound(pieces, { bar, kerf, trim }));
-  return { bars: nb, stockBars: sb, count, lb, proven: count <= lb, gap: Math.max(0, count - lb), useStock: sb.map(b => b.stock) };
+  const known = full || !stock.length;
+  return { bars: nb, stockBars: sb, count, lb: known ? lb : null, proven: known && count <= lb, gap: known ? Math.max(0, count - lb) : null, useStock: sb.map(b => b.stock) };
 }
