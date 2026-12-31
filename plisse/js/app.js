@@ -1,10 +1,10 @@
 import { logErr, setDiagCtx, diagId, diagErrs } from './diag.js';
 import { T, LANGS, RTL } from './i18n.js';
-import { calc, cost, PRICE_DEFAULTS, tcode, MATS, FORM, FORM_DEFAULTS, setForm } from './engine.js';
+import { calc, cost, PRICE_DEFAULTS, tcode, MATS, FORM, FORM_DEFAULTS, setForm, freeze, isFrozen, fixFlag } from './engine.js';
 import { HISTORY } from './history.js';
-import { store, uid } from './store.js';
+import { store, uid, withStockList, hashId } from './store.js';
 import { initSync, signIn, syncSoon, syncNow, pending, isLinked } from './sync-drive.js';
-const VER = 'v33';
+const VER = 'v34';
 import { draw2d, draw3d } from './viz.js';
 import { printSheets as ps } from './print.js';
 const printSheets = (h, ti) => ps(h, ti, SET());
@@ -35,16 +35,27 @@ const CUR = () => SET().cur || t('cur');
 function saveSet(patch) { const v = Object.assign({}, store.prices?.values || {}); v.set = Object.assign(SET(), patch); store.prices = { values: v, updatedAt: Date.now() }; store.savePrices(); syncSoon(); }
 function applyLook() { const d = document.documentElement; d.style.colorScheme = U.theme === 'light' ? 'light' : U.theme === 'dark' ? 'dark' : ''; d.style.fontSize = U.font === 'l' ? '19px' : U.font === 'xl' ? '22px' : ''; }
 const isEdit = r => !!(r.ov && (r.ov.n || r.ov.cord));
-function samples() {
-  const base = store.expertise?.samples || HISTORY, since = store.expertise?.updatedAt || 0;
-  // بيتعلم من: أي رقم اتصلّح بإيدك (وزنه مرتين)، وأي شباك اتعلّم "تم" (يعني اتعمل فعلًا بالأرقام دي)
+function samples(skip) { // skip: شباك مانحسبوش (وإحنا بنثبّت أرقامه هو)
+  const base = store.expertise?.samples || HISTORY, since = store.expertise?.updatedAt || 0, flagged = store.expertise?.v >= 2;
+  const at = r => r.fz?.u || r.updatedAt || 0;
+  // بيتعلم من: أي رقم اتصلّح بإيدك (آخر تصليح يكسب)، وأي شباك اتعلّم "تم" (يعني اتعمل فعلًا بالأرقام دي)
   const extra = [];
-  store.live().filter(r => valid(r) && (r.updatedAt || 0) > since && (isEdit(r) || r.done)).forEach(r => { const c = calc(r, base), x = [c.Wo, c.H, tcode(r), c.n, c.longLen - c.base]; extra.push(x); if (isEdit(r)) extra.push(x); });
+  // ملف خبرة قديم (قبل v2) مفيهوش علامة التصليح، فبناخد التصليحات كلها من السجل
+  store.live().filter(r => valid(r) && r.id !== skip && (isEdit(r) ? !flagged || at(r) > since : r.done && at(r) > since)).sort((a, b) => at(a) - at(b))
+    .forEach(r => { const c = calc(r, base); extra.push([c.Wo, c.H, tcode(r), c.n, c.longLen - c.base, fixFlag(r)]); });
   return base.concat(extra);
 }
 const blank = (cust = '', custId = uid()) => ({ id: uid(), custId, cust, phone: '', date: today(), createdAt: Date.now(), type: 'single', mat: 'screen', mat2: 'screen', motion: 'mid', mag: false, color: '', color2: '', w: '', h: '', qty: 1, room: '', note: '', ov: {} });
 let cur = blank(); // الحساب بيفتح فاضي دايمًا؛ الشبابيك اللي اتدخلت في السجل وشغل اليوم
 const valid = r => +r.w > 0 && +r.h > 0;
+// «تم» = المقاسات والتكلفة بيتثبتوا بأرقام وأسعار وقتها. لو بيانات الشباك اتعدلت بعدها، بيتثبت من جديد
+store.before = r => { if (!r.done) delete r.fz; else if (valid(r) && !isFrozen(r)) freeze(r, samples(r.id), P()); };
+// الشبابيك اللي كانت «تم» قبل v34: بتتثبت بأرقام النهارده (بعد أول مزامنة، عشان مانكتبش فوق تعديل أحدث)
+function freezeOld() {
+  const list = store.live().filter(r => r.done && valid(r) && !isFrozen(r)); if (!list.length) return;
+  const s = samples(), p = P(), now = Date.now(); list.forEach(r => { const u = r.fz?.u || r.updatedAt; freeze(r, s, p).fz.u = u; r.updatedAt = now; });
+  store.saveRecords(); syncSoon();
+}
 let saveT = null;
 function autosave() {
   clearTimeout(saveT);
@@ -94,6 +105,7 @@ function viewCalc() {
   return `<section class="panel">
   <div class="row"><label class="grow">${t('name')}<input id="f_cust" list="dlCust" autocomplete="off" value="${esc(cur.cust)}"><datalist id="dlCust">${[...new Set(store.live().map(r => (r.cust || '').trim()).filter(Boolean))].slice(-300).map(v => `<option value="${esc(v)}">`).join('')}</datalist></label><label>${t('phone')}<input id="f_phone" type="tel" inputmode="tel" dir="ltr" autocomplete="off" value="${esc(cur.phone)}"></label><label class="sm">${t('date')}<input id="f_date" type="date" value="${esc(cur.date)}"></label></div>
   <p class="hint">${wins.length ? `${idx < 0 ? wins.length + 1 : idx + 1} / ${Math.max(wins.length, idx < 0 ? wins.length + 1 : wins.length)}` : ''} <span id="savedTag" class="tag" hidden>${t('saved')} ✓</span></p>
+  ${cur.done ? `<p class="hint"><span class="tag okk">✓</span> ${t('doneEdit')}</p>` : ''}
   ${form()}
   <div id="out"></div>
   <div class="btns"><button class="btn pri" id="bNewWin">${t('newWin')}</button><button class="btn" id="bDup">${t('dup')}</button><button class="btn" id="bNewCust">${t('newCust')}</button><button class="btn" id="bCost">${t('showCost')}</button><button class="btn" id="bPdf">${t('pdf')}</button><label class="chk"><input type="checkbox" id="withCost"${U.withCost ? ' checked' : ''}> ${t('withCost')}</label><button class="btn danger" id="bDel">${t('del')}</button></div>
@@ -159,7 +171,7 @@ function pdfCustomer(custId) {
 const dayOf = () => U.day || today();
 // done = اتقطع خلاص: بيتشال من شغل اليوم وأقصى استفادة ويفضل في السجل
 function dayWins(d, which = 'todo') { return store.live().filter(r => r.date === d && valid(r) && (which === 'all' || (which === 'done') === !!r.done)).sort((a, b) => a.createdAt - b.createdAt); }
-function setDone(ids, v) { const days = new Set(); ids.forEach(id => { const r = store.records.find(x => x.id === id); if (r) { r.done = v ? Date.now() : 0; store.upsert(r); days.add(r.date); } }); if (v) days.forEach(processOffcuts); syncSoon(); render(); }
+function setDone(ids, v) { const days = new Set(), s = samples(), p = P(); ids.forEach(id => { const r = store.records.find(x => x.id === id); if (r) { r.done = v ? Date.now() : 0; if (v) freeze(r, s, p); store.upsert(r); days.add(r.date); } }); if (v) days.forEach(processOffcuts); syncSoon(); render(); }
 function daySummary(wins, s) {
   const cut = new Map(), cords = new Map(), fab = new Map(); let area = 0, nW = 0, tot = 0;
   const addCut = (piece, size, n) => { const k = piece + '|' + r2(size); const o = cut.get(k) || { piece, size: r2(size), n: 0 }; o.n += n; cut.set(k, o); };
@@ -188,7 +200,7 @@ function summaryHTML(S) {
   ${S.fab.map(x => `<tr><td>${t(x.mat)}</td><td>${esc(x.color) || '—'}</td><td>${r2(x.a)}</td><td>${x.pl.join(' · ')}</td></tr>`).join('')}</tbody></table>`;
 }
 function winCard(r, i, c, withCost) {
-  return `<div class="card pw"><div class="ch"><b>${esc(r.cust || '—')} — ${t('winN')} ${winNo(r)}</b><span class="hint">${specs(r)}</span>${withCost === null ? '' : `<button class="btn sm" data-open="${r.id}">${t('open')}</button><button class="btn sm ${r.done ? '' : 'pri'}" data-done="${r.id}">${r.done ? t('undo') : t('doneB')}</button>`}</div>
+  return `<div class="card pw"><div class="ch"><b>${esc(r.cust || '—')} — ${t('winN')} ${winNo(r)}</b><span class="hint">${specs(r)}</span>${withCost === null ? '' : `<button class="btn sm" data-open="${r.id}">${t(r.done ? 'editDone' : 'open')}</button><button class="btn sm ${r.done ? '' : 'pri'}" data-done="${r.id}">${r.done ? t('undo') : t('doneB')}</button>`}</div>
   ${r.note ? `<p>${esc(r.note)}</p>` : ''}${table(r, c, false)}${withCost !== false ? `<h3>${t('cost')}</h3>${costHTML(r, c)}` : ''}</div>`;
 }
 function viewDay() {
@@ -224,7 +236,7 @@ function pdfDay() {
 const OPTD = { barF: 650, barI: 650, kerf: 0.5, trim: 2, pair: false, keep: 30 };
 // الفضلات المحفوظة: [{id, prof:'F'|'I', color, len, at}] — بتتزامن مع الدرايف
 const STOCK = () => store.prices?.values?.stock || [];
-function saveStock(list) { const v = Object.assign({}, store.prices?.values || {}); v.stock = list; store.prices = { values: v, updatedAt: Date.now() }; store.savePrices(); syncSoon(); }
+function saveStock(list) { const v = withStockList(store.prices?.values || {}, list); store.prices = { values: v, updatedAt: Date.now() }; store.savePrices(); syncSoon(); }
 const okStock = () => new Set(U.okStock || []);
 // السولفر الرياضي (HiGHS) بيشتغل في الخلفية لما الحل السريع مايبقاش مثبت، أو لما فيه فضلات
 const EXACT = new Map(); let exMod = null, exTimer = null;
@@ -275,10 +287,10 @@ function optPlansW(wins) {
 // والـ inL أول ما كل شبابيك اليوم تخلص. الفضلات اللي اتقطع منها بتتشال من المخزن.
 function processOffcuts(d) {
   const all = dayWins(d, 'all'), o = OPT(), news = [], used = new Set(), mark = [];
-  const take = (P, prof, color) => { (P.useStock || []).forEach(x => used.add(x.id)); [...(P.stockBars || []), ...P.bars].forEach(b => { if (b.rest >= o.keep) for (let q = 0; q < (b.x2 ? 2 : 1); q++) news.push({ id: uid(), prof, color, len: b.rest, at: d }); }); };
+  const take = (P, prof, color, src) => { let i = 0; (P.useStock || []).forEach(x => used.add(x.id)); [...(P.stockBars || []), ...P.bars].forEach(b => { if (b.rest >= o.keep) for (let q = 0; q < (b.x2 ? 2 : 1); q++) news.push({ id: hashId([src, prof, colorKey({ color }), i++].join('|')), prof, color, len: b.rest, at: d }); }); };
   const keys = [...new Set(all.map(colorKey))];
   keys.forEach(k => { const g = all.filter(r => colorKey(r) === k); if (g.some(r => !r.done)) return; const fresh = g.filter(r => !r.offF); if (!fresh.length) return;
-    const P = optPlansW(fresh); P.forEach(x => { take(x.F, 'F', x.name); take(x.I, 'I', x.name); }); fresh.forEach(r => mark.push([r, 'offF'])); });
+    const src = fresh.map(r => r.id).sort().join(','), P = optPlansW(fresh); P.forEach(x => { take(x.F, 'F', x.name, src); take(x.I, 'I', x.name, src); }); fresh.forEach(r => mark.push([r, 'offF'])); });
   if (!mark.length) return 0;
   mark.forEach(([r, f]) => { r[f] = 1; store.upsert(r); });
   saveStock([...STOCK().filter(x => !used.has(x.id)), ...news]); U.okStock = (U.okStock || []).filter(id => !used.has(id)); saveUI();
@@ -462,7 +474,7 @@ function viewDev() {
   const mine = store.live().filter(valid).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   const edits = mine.filter(isEdit), done = mine.filter(r => r.done), okAsIs = done.filter(r => !isEdit(r));
   const acc = done.length ? Math.round(okAsIs.length / done.length * 100) : null;
-  const rows = mine.slice(0, 60).map(r => { const c = calc(r, s), g = calc({ ...r, ov: {} }, base);
+  const rows = mine.slice(0, 60).map(r => { const c = calc(r, s), g = calc({ ...r, ov: {}, done: 0 }, base);
     const st = isEdit(r) ? `<span class="tag fix">${t('lrnFix')}</span>` : r.done ? `<span class="tag okk">${t('lrnDone')}</span>` : `<span class="hint">${t('lrnWait')}</span>`;
     const ch = (a, b) => (a !== b ? `<s>${a}</s> → <b>${b}</b>` : `${b}`);
     return `<tr><td>${esc(r.date)}</td><td>${esc(r.cust || '—')}</td><td dir="ltr">${r.w}×${r.h}</td><td>${ch(g.n, c.n)}</td><td>${ch(g.longLen, c.longLen)}</td><td>${st}</td></tr>`; }).join('');
@@ -644,7 +656,7 @@ function bindChat() {
 const STAT = { ok: 'syncOk', off: 'syncOff', syncing: 'syncing', err: 'syncErr', setup: 'setup', expired: 'syncExpired', badkey: 'badKey' };
 let syncState = 'off';
 function syncText(s) { const n = pending(); return t(STAT[s]) + (n && s === 'err' ? ` · ${n} ${t('notSynced')}` : ''); }
-function status(s) { syncState = s; if (s === 'ok') publishDiag(); const e = $('sync'); if (e) { e.textContent = syncText(s); e.className = 'sync ' + s; } const b = $('bLogin'); if (b) b.hidden = isLinked(); if (s === 'ok' && arguments[1] && U.view !== 'calc' && U.view !== 'chat') safeRender(); }
+function status(s) { syncState = s; if (s === 'ok') { try { freezeOld(); } catch (e) { logErr('app', e); } publishDiag(); } const e = $('sync'); if (e) { e.textContent = syncText(s); e.className = 'sync ' + s; } const b = $('bLogin'); if (b) b.hidden = isLinked(); if (s === 'ok' && arguments[1] && U.view !== 'calc' && U.view !== 'chat') safeRender(); }
 // عطل في الشاشة مايتحسبش عطل مزامنة
 function safeRender() { try { render(); } catch (e) { console.error(e); logErr('app', e); } }
 function render() {
@@ -664,6 +676,7 @@ function render() {
 // لو الشاشة وقعت في الأول، المزامنة والتحديث يفضلوا شغالين عشان العطل يوصل والتصليح ينزل
 safeRender();
 initSync(status);
+if (!isLinked()) freezeOld();
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   // لما تنزل نسخة جديدة: بتشتغل لوحدها من غير ما تمسح حاجة
   const had = !!navigator.serviceWorker.controller; let done = false;

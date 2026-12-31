@@ -2,7 +2,7 @@
 // التشغيل:  node ai/learn.js "G:\My Drive\Plissé"     (أو مسار الفولدر على الماك)
 import fs from 'node:fs';
 import path from 'node:path';
-import { calc, tcode } from '../js/engine.js';
+import { calc, tcode, fixFlag } from '../js/engine.js';
 import { HISTORY } from '../js/history.js';
 
 const dir = process.argv[2] || process.env.PLISSE_DRIVE;
@@ -10,13 +10,11 @@ if (!dir || !fs.existsSync(dir)) { console.error('اكتب مسار فولدر P
 const ordersFile = path.join(dir, 'orders.json');
 const records = fs.existsSync(ordersFile) ? JSON.parse(fs.readFileSync(ordersFile, 'utf8')).records || [] : [];
 
-// 1) كل تعديل عمله الصنايعي = مثال صح اتأكد. 2) الدفتر = الخبرة القديمة.
-const isEdit = r => !!(r.ov && (r.ov.n || r.ov.cord));
-const done = records.filter(r => !r.deleted && r.done && !isEdit(r) && +r.w > 0 && +r.h > 0).map(r => { const c = calc(r, HISTORY); return [c.Wo, c.H, tcode(r), c.n, c.longLen - c.base]; });
-const edits = records.filter(r => !r.deleted && isEdit(r) && +r.w > 0 && +r.h > 0)
-  .map(r => { const c = calc(r, HISTORY); return [c.Wo, c.H, tcode(r), c.n, c.longLen - c.base]; });
-// التعديلات الأحدث ليها وزن أكبر: بنكررها مرتين
-const samples = HISTORY.concat(edits, edits, done);
+// 1) كل تعديل عمله الصنايعي = مثال صح اتأكد (متعلّم عليه، وآخر تعديل يكسب). 2) الدفتر = الخبرة القديمة.
+const isEdit = r => !!(r.ov && (r.ov.n || r.ov.cord)), at = r => r.fz?.u || r.updatedAt || 0;
+const mine = records.filter(r => !r.deleted && (r.done || isEdit(r)) && +r.w > 0 && +r.h > 0).sort((a, b) => at(a) - at(b));
+const edits = mine.filter(isEdit);
+const samples = HISTORY.concat(mine.map(r => { const c = calc(r, HISTORY); return [c.Wo, c.H, tcode(r), c.n, c.longLen - c.base, fixFlag(r)]; }));
 
 const bands = [[60, 100], [100, 130], [130, 180], [180, 200], [200, 206], [206, 215], [215, 300]].map(([a, b]) => {
   const r = samples.filter(x => x[1] >= a && x[1] < b); if (!r.length) return null;
@@ -26,7 +24,7 @@ const bands = [[60, 100], [100, 130], [130, 180], [180, 200], [200, 206], [206, 
 }).filter(Boolean);
 const cordPlus = samples.filter(x => x[4] > 0).length / samples.length, cordMinus = samples.filter(x => x[4] < 0).length / samples.length;
 
-const out = { app: 'plisse', kind: 'expertise', updatedAt: Date.now(), notebook: HISTORY.length, edits: edits.length, samples, bands, cord: { plus10: +cordPlus.toFixed(2), minus10: +cordMinus.toFixed(2) } };
+const out = { app: 'plisse', kind: 'expertise', v: 2, updatedAt: Date.now(), notebook: HISTORY.length, edits: edits.length, samples, bands, cord: { plus10: +cordPlus.toFixed(2), minus10: +cordMinus.toFixed(2) } };
 fs.writeFileSync(path.join(dir, 'expertise.json'), JSON.stringify(out));
 console.log(`✓ expertise.json: ${HISTORY.length} من الدفتر + ${edits.length} تعديل`);
 bands.forEach(b => console.log(`  ${b.from}–${b.to}: ${b.intervals} مسافات (${Math.round(b.share * 100)}% من ${b.count})`));
