@@ -68,3 +68,7 @@ html,body{overflow-x:hidden}main,.panel,.card{min-width:0;max-width:100%}input,s
 .rod i.nar b{font-size:9.5px;letter-spacing:-.3px}.rod i{overflow:hidden}
 @media(max-width:759px){.rod i b{font-size:11px}.rod i b span{display:none}}
 .toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#1d6b40;color:#fff;padding:10px 16px;border-radius:10px;z-index:50;max-width:90vw;box-shadow:0 4px 16px #0004;font-weight:600}
+/* الشات */
+.chat .msg{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin:0 0 10px;max-width:92%;width:fit-content;overflow-wrap:anywhere;scroll-margin:70px 0 84px}
+.chat .msg.me{background:var(--acc);color:#fff;margin-inline-start:auto}.chat .msg p{margin:4px 0}
+#cForm{display:flex;gap:8px;position:sticky;bottom:0;background:var(--bg);padding:10px 0;border-top:1px solid var(--line)}#cForm input{flex:1}
