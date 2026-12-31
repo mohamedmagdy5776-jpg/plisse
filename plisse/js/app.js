@@ -1,9 +1,10 @@
+import { logErr, setDiagCtx, diagId, diagErrs } from './diag.js';
 import { T, LANGS, RTL } from './i18n.js';
 import { calc, cost, PRICE_DEFAULTS, tcode, MATS, FORM, FORM_DEFAULTS, setForm } from './engine.js';
 import { HISTORY } from './history.js';
 import { store, uid } from './store.js';
 import { initSync, signIn, syncSoon, syncNow, pending, isLinked } from './sync-drive.js';
-const VER = 'v31';
+const VER = 'v32';
 import { draw2d, draw3d } from './viz.js';
 import { printSheets as ps } from './print.js';
 const printSheets = (h, ti) => ps(h, ti, SET());
@@ -17,6 +18,7 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(
 const r2 = x => Math.round(x * 100) / 100;
 const U = Object.assign({ lang: 'ar', view: 'calc', cur: null, showCost: false, mode: '2', A: 1, q: '', withCost: false, day: '', dayCost: true }, store.ui);
 delete U.signedIn; delete U.lastSync; delete U.sentAt; // دول بتوع المزامنة، مش بتوع الشاشة
+setDiagCtx(() => ({ v: VER, view: U.view }));
 const t = k => T[U.lang][k] ?? T.ar[k] ?? MATS[k]?.name ?? k;
 const matIds = () => Object.keys(MATS);
 // المعادلات المحفوظة (بتتزامن): أرقام الخصومات والفتحات والخيط + الخامات
@@ -229,7 +231,7 @@ function exactFor(list, use, op) {
   const key = JSON.stringify([list.map(p => [p.len, p.label]), use.map(x => [x.id, x.len]), op]);
   if (EXACT.has(key)) return EXACT.get(key);
   EXACT.set(key, 'pending');
-  (async () => { try { exMod = exMod || await import('./exact.js'); EXACT.set(key, (await exMod.solveExact(list, op, use)) || 'fail'); } catch (e) { console.warn(e); EXACT.set(key, 'fail'); }
+  (async () => { try { exMod = exMod || await import('./exact.js'); EXACT.set(key, (await exMod.solveExact(list, op, use)) || 'fail'); } catch (e) { console.warn(e); logErr('solver', e); EXACT.set(key, 'fail'); }
     if (U.view === 'opt') { clearTimeout(exTimer); exTimer = setTimeout(() => { if (!document.activeElement || !document.activeElement.matches('input')) render(); }, 60); } })();
   return 'pending';
 }
@@ -463,7 +465,7 @@ function viewDev() {
     const st = isEdit(r) ? `<span class="tag fix">${t('lrnFix')}</span>` : r.done ? `<span class="tag okk">${t('lrnDone')}</span>` : `<span class="hint">${t('lrnWait')}</span>`;
     const ch = (a, b) => (a !== b ? `<s>${a}</s> → <b>${b}</b>` : `${b}`);
     return `<tr><td>${esc(r.date)}</td><td>${esc(r.cust || '—')}</td><td dir="ltr">${r.w}×${r.h}</td><td>${ch(g.n, c.n)}</td><td>${ch(g.longLen, c.longLen)}</td><td>${st}</td></tr>`; }).join('');
-  return `<section class="panel"><h2>${t('learned')}</h2>
+  return `<section class="panel">${U.devMode ? diagHTML() : ''}<h2>${t('learned')}</h2>
   <div class="sum"><span><b>${s.length}</b>${t('samples')}</span><span><b>${HISTORY.length}</b>${t('fromBook')}</span><span><b>${edits.length + done.filter(r => !isEdit(r)).length}</b>${t('lrnNew')}</span><span><b>${acc === null ? '—' : acc + '%'}</b>${t('lrnAcc')}</span></div>
   <p class="hint">${t('lrnHow')}</p>
   <h3>${t('newWins')} (${mine.length})</h3>
@@ -471,24 +473,94 @@ function viewDev() {
   <h3>${t('bands')}</h3><table><tbody>${br}</tbody></table><h3>${t('cordStats')}</h3><p>+10: ${p10}% · −10: ${m10}% · ${t('formula')}: ${100 - p10 - m10}%</p>
   <p class="hint">${t('aiFile')}: ${ex ? `${t('aiDate')} ${new Date(ex.updatedAt).toLocaleString()}` : t('aiNone')}</p></section>`;
 }
+/* ---------- وضع المطوّر: حالة الأجهزة والأعطال ---------- */
+// بيتفتح بـ 5 دوسات على رقم النسخة. ده إخفاء مش حماية: الكود منشور للكل، فمفيش هنا أي سر.
+// كل جهاز بينشر سجل واحد عن نفسه (kind: 'dev') مع المزامنة. deleted عشان مايظهرش في أي مكان تاني، حتى في النسخ القديمة.
+const uaShort = () => { const a = navigator.userAgent; return [/iPhone|iPad/.exec(a)?.[0] || /Android/.exec(a)?.[0] || /Windows|Mac|Linux/.exec(a)?.[0], /Edg|Firefox|Chrome|Safari/.exec(a)?.[0]].filter(Boolean).join(' · '); };
+const kb = () => { let n = 0; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); n += k.length + localStorage.getItem(k).length; } } catch {} return Math.round(n / 1024); };
+const mySnap = () => ({ id: 'dev_' + diagId, kind: 'dev', deleted: true, custId: 'dev_' + diagId, by: store.ui.device || '', ver: VER, ua: uaShort(), linked: isLinked(), pend: pending(), wins: store.live().length, kb: kb(), errs: diagErrs().map(e => ({ ...e })) });
+let pubAt = 0, pubSig = '';
+// بينشر لو فيه عطل جديد (بحد أقصى مرة في الدقيقة)، أو كل نص ساعة عشان نعرف إن الجهاز شغال
+function publishDiag() {
+  const s = mySnap(), sig = JSON.stringify([s.by, s.errs.map(e => [e.k, e.m, e.s, e.v])]), age = Date.now() - pubAt;
+  if (age < 60000 || (sig === pubSig && age < 30 * 60000)) return;
+  pubAt = Date.now(); pubSig = sig; store.upsert(s);
+}
+function devices() {
+  const others = store.records.filter(r => r.kind === 'dev' && r.id !== 'dev_' + diagId && Date.now() - r.updatedAt < 60 * 864e5).sort((a, b) => b.updatedAt - a.updatedAt);
+  return [{ ...mySnap(), updatedAt: Date.now(), me: true }, ...others];
+}
+const devLabel = d => d.by || d.ua || '—';
+const allErrs = () => devices().flatMap(d => (d.errs || []).map(e => ({ ...e, d }))).sort((a, b) => b.t - a.t);
+const newErrs = () => allErrs().filter(e => e.t > (U.diagSeen || 0)).length;
+const when = ms => new Date(ms).toLocaleString(U.lang === 'ar' ? 'ar-EG' : U.lang, { dateStyle: 'short', timeStyle: 'short' });
+// عيوب في الشبابيك نفسها (اللي لسه ماتعملتش)
+function dataIssues() {
+  const s = samples(), o = OPT(), res = [];
+  store.live().filter(r => !r.done).forEach(r => {
+    const w = [];
+    if (!valid(r)) w.push(t('dgNoSize')); else {
+      if ([r.w, r.h].some(v => +v < 30 || +v > 400)) w.push(t('oddSize'));
+      if (!MATS[r.mat] || (r.type === 'double' && r.mat2 && !MATS[r.mat2])) w.push(t('dgNoMat'));
+      const c = calc(r, s); if (c.over35) w.push(t('over35'));
+      if (c.rows.some(([p, len]) => p !== 'strip' && len > (p === 'inL' ? o.barI : o.barF) - 2 * o.trim)) w.push(t('tooLong'));
+    }
+    if (!(r.cust || '').trim()) w.push(t('dgNoName'));
+    if (w.length) res.push({ r, w });
+  });
+  return res;
+}
+function diagHTML() {
+  const D = devices(), E = allErrs(), I = dataIssues(), seen = U.diagSeen || 0, chg = Object.keys(FORM_DEFAULTS).filter(k => FORM[k] !== FORM_DEFAULTS[k]);
+  return `<h2>${t('dgTitle')}</h2>
+  <div class="sum"><span><b>${newErrs()}</b>${t('dgNew')}</span><span><b>${D.length}</b>${t('dgDevs')}</span><span><b>${I.length}</b>${t('dgData')}</span></div>
+  <h3>${t('dgDevs')}</h3>${D.map(d => `<div class="card"><div class="ch"><b>${esc(devLabel(d))}${d.me ? ` (${t('setDev')})` : ''}</b><span class="tag${d.ver === VER ? ' okk' : ' fix'}">${esc(d.ver)}</span></div>
+  <div class="hint">${d.me ? `${t(STAT[syncState])}` : `${t('dgSeen')}: ${when(d.updatedAt)}`} · ${+d.wins || 0} ${t('windows')} · ${+d.pend || 0} ${t('notSynced')} · ${+d.kb || 0} KB${d.by ? ' · ' + esc(d.ua) : ''}</div></div>`).join('')}
+  <p class="hint">${t('dgDevNote')}</p>
+  <h3>${t('dgErrs')} (${E.length})</h3>${E.length ? E.map(e => `<div class="card"><div class="ch"><b>${t('dgK_' + e.k)}</b>${e.t > seen ? `<span class="tag fix">${t('dgNewTag')}</span>` : ''}<span class="hint">${esc(devLabel(e.d))} · ${when(e.t)}${e.n > 1 ? ` · ×${+e.n}` : ''}</span></div>
+  <div class="errm" dir="ltr">${esc(e.m)}</div><div class="hint" dir="ltr">${esc([e.v, e.s, e.view].filter(Boolean).join(' · '))}</div></div>`).join('') : `<p class="hint">${t('dgNone')}</p>`}
+  <div class="btns"><button class="btn pri" id="dgCopy">${t('dgCopy')}</button><button class="btn" id="dgSeen">${t('dgMark')}</button><button class="btn" id="dgOff">${t('dgOff')}</button></div>
+  <h3>${t('dgData')} (${I.length})</h3>${I.length ? I.slice(0, 50).map(({ r, w }) => `<div class="card"><div class="ch"><b>${esc(r.cust || '—')} · <span dir="ltr">${esc(r.w)}×${esc(r.h)}</span></b><button class="btn sm" data-open="${esc(r.id)}">${t('open')}</button></div><div class="warn">${w.join(' · ')}</div><div class="hint">${esc(r.date)}${r.by ? ' · ' + esc(r.by) : ''}</div></div>`).join('') : `<p class="hint">${t('dgDataOk')}</p>`}
+  ${chg.length ? `<p class="hint">${t('dgForm')}: <span dir="ltr">${chg.map(k => `${k} ${FORM_DEFAULTS[k]}→${FORM[k]}`).join(' · ')}</span></p>` : ''}<hr>`;
+}
+// تقرير نص يتبعت للمبرمج: من غير أسماء عملاء
+const diagText = () => `Plisse ${VER} · ${new Date().toISOString()}\n` + devices().map(d => `\n[${devLabel(d)}] ${d.ver} · ${d.ua} · seen ${new Date(d.updatedAt).toISOString()} · windows ${d.wins} · unsynced ${d.pend} · ${d.kb}KB${d.me ? ' · sync ' + syncState : ''}\n` + ((d.errs || []).map(e => `- ${e.k} ×${e.n} ${new Date(e.t).toISOString()} ${e.v} ${e.s} ${e.view}: ${e.m}`).join('\n') || '- no errors')).join('\n') + `\n\nwindows with issues: ${dataIssues().length}`;
+async function copyText(s) {
+  try { await navigator.clipboard.writeText(s); } catch { const a = document.createElement('textarea'); a.value = s; document.body.append(a); a.select(); const ok = document.execCommand('copy'); a.remove(); if (!ok) { prompt(t('dgCopy'), s); return; } }
+  toast(t('dgCopied'));
+}
+function bindDev() {
+  if (!U.devMode) return;
+  $('dgCopy').onclick = () => copyText(diagText());
+  $('dgSeen').onclick = () => { U.diagSeen = Date.now(); saveUI(); render(); };
+  $('dgOff').onclick = () => { U.devMode = false; saveUI(); render(); };
+  $('app').querySelectorAll('[data-open]').forEach(b => (b.onclick = () => { cur = store.records.find(r => r.id === b.dataset.open); U.view = 'calc'; U.cur = cur.id; saveUI(); render(); }));
+}
+let taps = 0, tapT = null;
+function verTap() { clearTimeout(tapT); tapT = setTimeout(() => (taps = 0), 2000); if (++taps < 5) return; taps = 0; if (U.view === 'calc') { flush(); cur = blank(); U.cur = null; } U.devMode = true; U.view = 'dev'; saveUI(); render(); }
 /* ---------- الهيكل ---------- */
 const STAT = { ok: 'syncOk', off: 'syncOff', syncing: 'syncing', err: 'syncErr', setup: 'setup', expired: 'syncExpired', badkey: 'badKey' };
 let syncState = 'off';
 function syncText(s) { const n = pending(); return t(STAT[s]) + (n && s === 'err' ? ` · ${n} ${t('notSynced')}` : ''); }
-function status(s) { syncState = s; const e = $('sync'); if (e) { e.textContent = syncText(s); e.className = 'sync ' + s; } const b = $('bLogin'); if (b) b.hidden = isLinked(); if (s === 'ok' && arguments[1] && U.view !== 'calc') render(); }
+function status(s) { syncState = s; if (s === 'ok') publishDiag(); const e = $('sync'); if (e) { e.textContent = syncText(s); e.className = 'sync ' + s; } const b = $('bLogin'); if (b) b.hidden = isLinked(); if (s === 'ok' && arguments[1] && U.view !== 'calc') safeRender(); }
+// عطل في الشاشة مايتحسبش عطل مزامنة
+function safeRender() { try { render(); } catch (e) { console.error(e); logErr('app', e); } }
 function render() {
   applyLook(); applyForm();
   document.documentElement.lang = U.lang; document.documentElement.dir = RTL.includes(U.lang) ? 'rtl' : 'ltr';
-  $('hdr').innerHTML = `<div><h1>${t('title')}</h1><span id="sync" class="sync ${syncState}">${syncText(syncState)}</span> <span class="hint">${VER}</span></div>
-  <nav>${['calc', 'day', 'opt', 'reuse', 'hist', 'prices', 'form', 'set', 'dev'].map(v => `<button data-v="${v}" aria-pressed="${U.view === v}">${t(v)}</button>`).join('')}
+  const nErr = U.devMode ? newErrs() : 0;
+  $('hdr').innerHTML = `<div><h1>${t('title')}</h1><span id="sync" class="sync ${syncState}">${syncText(syncState)}</span> <span class="hint ver" id="ver">${VER}</span></div>
+  <nav>${['calc', 'day', 'opt', 'reuse', 'hist', 'prices', 'form', 'set', 'dev'].map(v => `<button data-v="${v}" aria-pressed="${U.view === v}">${t(v)}${v === 'dev' && nErr ? ` (${nErr})` : ''}</button>`).join('')}
   <button id="bLogin"${isLinked() ? ' hidden' : ''}>${t('login')}</button></nav>`;
   $('hdr').querySelectorAll('[data-v]').forEach(b => (b.onclick = () => { if (U.view === 'calc' && b.dataset.v !== 'calc') { flush(); cur = blank(); U.cur = null; } U.view = b.dataset.v; saveUI(); render(); syncNow(); }));
   $('bLogin').onclick = () => signIn();
   $('sync').onclick = () => syncNow();
-  const v = { calc: [viewCalc, bindCalc], day: [viewDay, bindDay], form: [viewForm, bindForm], reuse: [viewReuse, bindReuse], set: [viewSet, bindSet], opt: [viewOpt, bindOpt], hist: [viewHist, bindHist], prices: [viewPrices, bindPrices], dev: [viewDev, () => {}] }[U.view] || [viewCalc, bindCalc];
+  $('ver').onclick = verTap;
+  const v = { calc: [viewCalc, bindCalc], day: [viewDay, bindDay], form: [viewForm, bindForm], reuse: [viewReuse, bindReuse], set: [viewSet, bindSet], opt: [viewOpt, bindOpt], hist: [viewHist, bindHist], prices: [viewPrices, bindPrices], dev: [viewDev, bindDev] }[U.view] || [viewCalc, bindCalc];
   $('app').innerHTML = v[0](); v[1]();
 }
-render();
+// لو الشاشة وقعت في الأول، المزامنة والتحديث يفضلوا شغالين عشان العطل يوصل والتصليح ينزل
+safeRender();
 initSync(status);
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   // لما تنزل نسخة جديدة: بتشتغل لوحدها من غير ما تمسح حاجة

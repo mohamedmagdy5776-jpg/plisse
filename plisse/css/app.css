@@ -68,3 +68,4 @@ html,body{overflow-x:hidden}main,.panel,.card{min-width:0;max-width:100%}input,s
 .rod i.nar b{font-size:9.5px;letter-spacing:-.3px}.rod i{overflow:hidden}
 @media(max-width:759px){.rod i b{font-size:11px}.rod i b span{display:none}}
 .toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#1d6b40;color:#fff;padding:10px 16px;border-radius:10px;z-index:50;max-width:90vw;box-shadow:0 4px 16px #0004;font-weight:600}
+.ver{cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none}header .hint{color:inherit;opacity:.9}.errm{font:13px/1.5 ui-monospace,monospace;overflow-wrap:anywhere;text-align:left}
