@@ -3,7 +3,7 @@ import { calc, cost, PRICE_DEFAULTS, tcode } from './engine.js';
 import { HISTORY } from './history.js';
 import { store, uid } from './store.js';
 import { initSync, signIn, syncSoon, syncNow, pending, isLinked } from './sync-drive.js';
-const VER = 'v28';
+const VER = 'v29';
 import { draw2d, draw3d } from './viz.js';
 import { printSheets as ps } from './print.js';
 const printSheets = (h, ti) => ps(h, ti, SET());
@@ -66,8 +66,8 @@ function table(r, c, editable) {
   <tr><td>${t('cordS')}</td><td>${c.nShort ? c.shortLen : '—'}</td><td>${c.nShort}</td></tr>
   <tr><td>${t('intervals')}</td><td>${inp('n', c.n, srcN)}</td><td>${c.N} ${t('holes')}</td></tr>
   <tr><td>${t('spacing')}</td><td class="${c.over35 ? 'warn' : ''}">${c.sp}${c.over35 ? ' — ' + t('over35') : ''}</td><td></td></tr>
-  <tr><td>${t('pleats')}${r.type === 'double' ? ' · ' + t('s1') : ''}</td><td>${inp('pl', c.pl, '')}</td><td>1</td></tr>
-  ${c.pl2 ? `<tr><td>${t('pleats')} · ${t('s2')}</td><td>${c.pl2}</td><td>1</td></tr>` : ''}</tbody></table>`;
+  <tr><td>${t('pleats')}${r.type === 'double' ? ' · ' + t('s1') : ''}</td><td>${inp('pl', c.pl, '')}</td><td>${c.q}</td></tr>
+  ${c.pl2 ? `<tr><td>${t('pleats')} · ${t('s2')}</td><td>${c.pl2}</td><td>${c.q}</td></tr>` : ''}</tbody></table>`;
 }
 function costHTML(r, c) {
   const k = cost(r, c, P());
