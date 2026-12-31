@@ -3,7 +3,7 @@ import { calc, cost, PRICE_DEFAULTS, tcode, MATS, FORM, FORM_DEFAULTS, setForm }
 import { HISTORY } from './history.js';
 import { store, uid } from './store.js';
 import { initSync, signIn, syncSoon, syncNow, pending, isLinked } from './sync-drive.js';
-const VER = 'v30';
+const VER = 'v31';
 import { draw2d, draw3d } from './viz.js';
 import { printSheets as ps } from './print.js';
 const printSheets = (h, ti) => ps(h, ti, SET());
@@ -11,6 +11,8 @@ import { planBars, planPaired, fillStock } from './optimize.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// رقم التليفون: أرقام عربي (٠١٢) بتتحفظ إنجليزي
+const telNum = v => String(v ?? '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const r2 = x => Math.round(x * 100) / 100;
 const U = Object.assign({ lang: 'ar', view: 'calc', cur: null, showCost: false, mode: '2', A: 1, q: '', withCost: false, day: '', dayCost: true }, store.ui);
@@ -37,7 +39,7 @@ function samples() {
   store.live().filter(r => valid(r) && (r.updatedAt || 0) > since && (isEdit(r) || r.done)).forEach(r => { const c = calc(r, base), x = [c.Wo, c.H, tcode(r), c.n, c.longLen - c.base]; extra.push(x); if (isEdit(r)) extra.push(x); });
   return base.concat(extra);
 }
-const blank = (cust = '', custId = uid()) => ({ id: uid(), custId, cust, date: today(), createdAt: Date.now(), type: 'single', mat: 'screen', mat2: 'screen', motion: 'mid', mag: false, color: '', color2: '', w: '', h: '', qty: 1, room: '', note: '', ov: {} });
+const blank = (cust = '', custId = uid()) => ({ id: uid(), custId, cust, phone: '', date: today(), createdAt: Date.now(), type: 'single', mat: 'screen', mat2: 'screen', motion: 'mid', mag: false, color: '', color2: '', w: '', h: '', qty: 1, room: '', note: '', ov: {} });
 let cur = blank(); // الحساب بيفتح فاضي دايمًا؛ الشبابيك اللي اتدخلت في السجل وشغل اليوم
 const valid = r => +r.w > 0 && +r.h > 0;
 let saveT = null;
@@ -87,7 +89,7 @@ function custWins(custId) { return store.live().filter(r => r.custId === custId)
 function viewCalc() {
   const wins = custWins(cur.custId), idx = wins.findIndex(r => r.id === cur.id);
   return `<section class="panel">
-  <div class="row"><label class="grow">${t('name')}<input id="f_cust" list="dlCust" autocomplete="off" value="${esc(cur.cust)}"><datalist id="dlCust">${[...new Set(store.live().map(r => (r.cust || '').trim()).filter(Boolean))].slice(-300).map(v => `<option value="${esc(v)}">`).join('')}</datalist></label><label class="sm">${t('date')}<input id="f_date" type="date" value="${esc(cur.date)}"></label></div>
+  <div class="row"><label class="grow">${t('name')}<input id="f_cust" list="dlCust" autocomplete="off" value="${esc(cur.cust)}"><datalist id="dlCust">${[...new Set(store.live().map(r => (r.cust || '').trim()).filter(Boolean))].slice(-300).map(v => `<option value="${esc(v)}">`).join('')}</datalist></label><label>${t('phone')}<input id="f_phone" type="tel" inputmode="tel" dir="ltr" autocomplete="off" value="${esc(cur.phone)}"></label><label class="sm">${t('date')}<input id="f_date" type="date" value="${esc(cur.date)}"></label></div>
   <p class="hint">${wins.length ? `${idx < 0 ? wins.length + 1 : idx + 1} / ${Math.max(wins.length, idx < 0 ? wins.length + 1 : wins.length)}` : ''} <span id="savedTag" class="tag" hidden>${t('saved')} ✓</span></p>
   ${form()}
   <div id="out"></div>
@@ -118,9 +120,12 @@ function bindCalc() {
     if (['type', 'mat', 'mat2'].includes(k)) render(); else out();
   });
   fv.addEventListener('input', e => { const k = e.target.dataset.k; if (['w', 'h', 'qty'].includes(k)) { cur[k] = +e.target.value || ''; out(); autosave(); } });
-  $('f_cust').oninput = e => { cur.cust = e.target.value; store.records.filter(r => r.custId === cur.custId && r.id !== cur.id).forEach(r => { r.cust = cur.cust; store.upsert(r); }); autosave(); };
+  // الاسم والتليفون بتوع العميل كله: بيتغيروا في كل شبابيكه
+  const setCust = (k, v) => { cur[k] = v; store.records.filter(r => r.custId === cur.custId && r.id !== cur.id).forEach(r => { r[k] = v; store.upsert(r); }); autosave(); };
+  $('f_cust').oninput = e => setCust('cust', e.target.value);
+  $('f_phone').oninput = e => setCust('phone', telNum(e.target.value));
   $('f_date').onchange = e => { cur.date = e.target.value; autosave(); };
-  $('bNewWin').onclick = () => { if (valid(cur)) store.upsert(cur); const n = blank(cur.cust, cur.custId); ['type', 'mat', 'mat2', 'color', 'color2', 'inl', 'motion', 'mag', 'date'].forEach(k => (n[k] = cur[k])); cur = n; render(); $('f_w')?.focus(); };
+  $('bNewWin').onclick = () => { if (valid(cur)) store.upsert(cur); const n = blank(cur.cust, cur.custId); ['phone', 'type', 'mat', 'mat2', 'color', 'color2', 'inl', 'motion', 'mag', 'date'].forEach(k => (n[k] = cur[k])); cur = n; render(); $('f_w')?.focus(); };
   $('bDup').onclick = () => { if (!valid(cur)) return; store.upsert(cur); const n = Object.assign(JSON.parse(JSON.stringify(cur)), { id: uid(), createdAt: Date.now(), done: 0, deleted: false }); cur = n; store.upsert(cur); render(); flash(); syncSoon(); $('f_w')?.focus(); };
   // Enter = الخانة اللي بعدها
   fv.addEventListener('keydown', e => { if (e.key !== 'Enter' || !e.target.matches('input')) return; e.preventDefault(); const f = [...fv.querySelectorAll('input:not([type=checkbox]):not([type=range]),select')].filter(x => x.offsetParent); const i = f.indexOf(e.target); (f[i + 1] || e.target).focus(); });
@@ -422,7 +427,7 @@ function bindSet() {
   $('sImp').onchange = e => { const f = e.target.files[0]; if (f) f.text().then(txt => { const n = csvImport(txt); alert(t('csvDone').replace('{n}', n)); render(); }); };
 }
 /* ---------- إكسيل (CSV) ---------- */
-const COLS = ['cust', 'date', 'w', 'h', 'qty', 'type', 'mat', 'mat2', 'motion', 'mag', 'inl', 'color', 'color2', 'room', 'note', 'done'];
+const COLS = ['cust', 'phone', 'date', 'w', 'h', 'qty', 'type', 'mat', 'mat2', 'motion', 'mag', 'inl', 'color', 'color2', 'room', 'note', 'done'];
 const ARf = () => ({ type: ['single', 'double'], mat: matIds(), mat2: matIds(), motion: ['mid', 'full'] });
 function csvExport(recs, name) {
   const AR = ARf();
@@ -439,7 +444,7 @@ function csvImport(txt) {
   const names = {}; COLS.forEach(k => Object.values(T).forEach(L => (names[(L['col_' + k] || '').trim()] = k)));
   const idx = rows[0].map(h => names[h.trim()]), back = {}; Object.values(T).forEach(L => Object.entries(L).forEach(([k, v]) => (back[String(v).trim()] = k))); Object.entries(MATS).forEach(([id, m]) => { if (m.name) back[m.name.trim()] = id; });
   const custIds = {}; let n = 0;
-  rows.slice(1).forEach(cells => { const r = blank(); idx.forEach((k, j) => { if (!k) return; let v = (cells[j] || '').trim(); if (AR[k]) v = AR[k].includes(back[v]) ? back[v] : AR[k].includes(v) ? v : AR[k][0]; else if (['w', 'h', 'qty', 'inl'].includes(k)) v = +v.replace(',', '.') || ''; else if (k === 'mag' || k === 'done') v = v ? (k === 'done' ? Date.now() : true) : (k === 'done' ? 0 : false); r[k] = v; });
+  rows.slice(1).forEach(cells => { const r = blank(); idx.forEach((k, j) => { if (!k) return; let v = (cells[j] || '').trim(); if (AR[k]) v = AR[k].includes(back[v]) ? back[v] : AR[k].includes(v) ? v : AR[k][0]; else if (['w', 'h', 'qty', 'inl'].includes(k)) v = +v.replace(',', '.') || ''; else if (k === 'phone') v = telNum(v).replace(/^1\d{9}$/, '0$&'); /* إكسيل بيشيل الصفر اللي في الأول */ else if (k === 'mag' || k === 'done') v = v ? (k === 'done' ? Date.now() : true) : (k === 'done' ? 0 : false); r[k] = v; });
     if (!valid(r)) return; if (!r.date) r.date = today(); const ck = (r.cust || '') + '|' + r.date; r.custId = custIds[ck] || (custIds[ck] = (store.live().find(x => x.cust === r.cust && x.date === r.date) || {}).custId || uid()); if (r.type === 'single') r.inl = r.inl === 2 ? 2 : ''; store.upsert(r); n++; });
   syncSoon(); return n;
 }
