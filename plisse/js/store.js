@@ -1,7 +1,8 @@
 // التخزين على الجهاز + الدمج مع الدرايف. كل شباك سجل لوحده بـ id و updatedAt.
+import { logErr } from './diag.js';
 const K = { recs: 'plisse.records', prices: 'plisse.prices', exp: 'plisse.expertise', ui: 'plisse.ui' };
-const ld = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } };
-const sv = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+const ld = (k, d) => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { logErr('store', e); return d; } };
+const sv = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { logErr('store', e); } };
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 export const store = {
   records: ld(K.recs, []),           // [{id, cust, custId, date, updatedAt, deleted?, ...window}]
