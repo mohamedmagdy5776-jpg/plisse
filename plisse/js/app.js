@@ -1,10 +1,11 @@
 import { logErr, setDiagCtx, diagId, diagErrs } from './diag.js';
+import { FILES as CODE_FILES, editUrl, search as codeSearch } from './code.js';
 import { T, LANGS, RTL } from './i18n.js';
-import { calc, cost, PRICE_DEFAULTS, tcode, MATS, FORM, FORM_DEFAULTS, setForm, freeze, isFrozen, fixFlag } from './engine.js';
+import { calc, cost, PRICE_DEFAULTS, tcode, MATS, FORM, FORM_DEFAULTS, setForm, freeze, isFrozen, fixFlag, explainN, explainCord } from './engine.js';
 import { HISTORY } from './history.js';
 import { store, uid, withStockList, hashId } from './store.js';
 import { initSync, signIn, syncSoon, syncNow, pending, isLinked } from './sync-drive.js';
-const VER = 'v34';
+const VER = 'v35';
 import { draw2d, draw3d } from './viz.js';
 import { printSheets as ps } from './print.js';
 const printSheets = (h, ti) => ps(h, ti, SET());
@@ -245,6 +246,7 @@ function exactFor(list, use, op) {
   if (EXACT.has(key)) return EXACT.get(key);
   EXACT.set(key, 'pending');
   (async () => { try { exMod = exMod || await import('./exact.js'); EXACT.set(key, (await exMod.solveExact(list, op, use)) || 'fail'); } catch (e) { console.warn(e); logErr('solver', e); EXACT.set(key, 'fail'); }
+    if (U.view === 'dev' && XP.or) orDraw();
     if (U.view === 'opt') { clearTimeout(exTimer); exTimer = setTimeout(() => { if (!document.activeElement || !document.activeElement.matches('input')) render(); }, 60); } })();
   return 'pending';
 }
@@ -523,6 +525,82 @@ function dataIssues() {
   });
   return res;
 }
+// شرح القص (OR) والتعلّم (ML) بأرقام حقيقية من نفس الدوال اللي البرنامج شغال بيها
+const XP = { or: false, ml: false, w: 100, h: 200, type: 'single' };
+const eqs = L => `<div class="eq" dir="ltr">${L.map(x => `<div>${x}</div>`).join('')}</div>`;
+const steps = L => `<ol>${L.map(x => `<li>${esc(x)}</li>`).join('')}</ol>`;
+function orDraw() { if ($('orIn')) $('orIn').innerHTML = orHTML(); }
+function orHTML() {
+  const o = OPT(), cap = b => r2(b - 2 * o.trim + o.kerf);
+  // اليوم المختار، ولو فاضي: آخر يوم فيه شبابيك
+  const days = [...new Set(store.live().filter(valid).map(r => r.date))].sort(), d = days.includes(dayOf()) ? dayOf() : days[days.length - 1], wins = d ? dayWins(d, 'all') : [];
+  const rows = wins.length ? optPlansW(wins).flatMap(g => [['F', t('frameRod'), g.bf], ['I', 'inL', g.bi]].map(([k, nm]) => { const P = g[k], n = [...P.bars, ...(P.stockBars || [])].reduce((a, b) => a + b.cuts.length * (b.x2 ? 2 : 1), 0); if (!n) return '';
+    const st = P.proven ? `<span class="tag okk">${t('orProven')}</span>` : P.checking ? `<span class="tag">${t('checking')}</span>` : `<span class="tag fix">${t('orOpen')}</span>`;
+    return `<tr><td>${esc(g.name) || t('noColor')} · ${nm}</td><td>${n}</td><td>${P.count}</td><td>${P.lb ?? '—'}</td><td>${Math.round(P.eff * 100)}%</td><td>${st}${P.solver ? ' HiGHS' : ''}</td></tr>`; })).join('') : '';
+  return `<p>${t('orWhat')}</p><h3>${t('xpEq')}</h3>${eqs(['min &Sigma;<sub>p</sub> x<sub>p</sub>', '&Sigma;<sub>p</sub> a<sub>ip</sub> &middot; x<sub>p</sub> &ge; d<sub>i</sub>', `&Sigma;<sub>i</sub> a<sub>ip</sub> &middot; (len<sub>i</sub> + ${o.kerf}) &le; ${o.barF} &minus; 2&times;${o.trim} + ${o.kerf} = ${cap(o.barF)}`, 'x<sub>p</sub> = 0, 1, 2, &hellip;', `LB = &lceil; &Sigma;(len + ${o.kerf}) / ${cap(o.barF)} &rceil;`])}
+  <p class="hint">${t('orKey')}</p><h3>${t('xpSteps')}</h3>${steps(t('orSteps'))}
+  <h3>${t('orLive')}${d ? ` — ${esc(d)}` : ''}</h3>${rows ? `<div class="scx"><table><thead><tr><th></th><th>${t('orPcs')}</th><th>${t('rods')}</th><th>${t('orLB')}</th><th>${t('eff')}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><p class="hint">${t('orLBnote')}</p>` : `<p class="hint">${t('empty')}</p>`}`;
+}
+// اختبار الدقة: كل شباك في الدفتر بيتخبّى، والبرنامج يخمّنه من الباقي
+let looC = null;
+function loo() {
+  const key = JSON.stringify(FORM); if (looC?.key === key) return looC;
+  let ml = 0, fo = 0; HISTORY.forEach((r, i) => { if (explainN(r[1], r[2], HISTORY.filter((_, j) => j !== i)).n === r[3]) ml++; if (explainN(r[1], r[2], []).n === r[3]) fo++; });
+  return (looC = { key, ml, fo, all: HISTORY.length });
+}
+function mlDraw() {
+  if (!$('mlIn')) return; $('mlIn').innerHTML = mlHTML(); mlTry();
+  $('mxW').oninput = e => { XP.w = +e.target.value; mlTry(); }; $('mxH').oninput = e => { XP.h = +e.target.value; mlTry(); }; $('mxT').onchange = e => { XP.type = e.target.value; mlTry(); };
+}
+function mlHTML() {
+  const F = FORM, A = loo(), s = samples(), base = store.expertise?.samples || HISTORY;
+  const fixes = store.live().filter(r => valid(r) && isEdit(r)).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  const line = (nm, was, now, hand) => `<tr><td>${nm}</td><td>${was}</td><td><b>${hand}</b></td><td>${now} ${now === hand ? '<span class="tag okk">✓</span>' : `<span class="tag fix">${t('mlNot')}</span>`}</td></tr>`;
+  const rows = fixes.slice(0, 40).map(r => { const raw = { ...r, ov: {}, done: 0, fz: null }, a = calc(raw, base), b = calc(raw, s), nm = `${esc(r.cust || '—')}<br><span dir="ltr">${r.w}×${r.h}</span>`;
+    return (r.ov.n ? line(`${nm} · ${t('intervals')}`, a.n, b.n, +r.ov.n) : '') + (r.ov.cord ? line(`${nm} · ${t('cordL')}`, a.longLen, b.longLen, +r.ov.cord) : ''); }).join('');
+  return `<p>${t('mlWhat')}</p><h3>${t('intervals')}</h3>${eqs([`d = |H &minus; H<sub>i</sub>| + 1.5 &middot; [type &ne; type<sub>i</sub>]`, `n<sub>i</sub>&prime; = round( n<sub>i</sub> &middot; (H &minus; ${F.hole}) / (H<sub>i</sub> &minus; ${F.hole}) )`, 'vote(n) = &Sigma; 1 / (1 + d)', `formula: n = max( ${F.minN}, &lceil; (H &minus; ${F.hole}) / ${F.maxSp} &rceil; )`])}${steps(t('mlSteps'))}
+  <h3>${t('cordL')}</h3>${eqs([`cord = &lceil; 2 &middot; (H &minus; ${F.dL} + W + ${F.cordAdd}) &rceil;<sub>${F.cordRound}</sub> + &Delta;`, 'd = |W &minus; W<sub>i</sub>| / 2 + |H &minus; H<sub>i</sub>| / 4 + 2 &middot; [type &ne; type<sub>i</sub>]'])}<p class="hint">${t('mlCord')}</p>
+  <h3>${t('mlTry')}</h3><div class="row"><label class="sm">${t('w')}<input id="mxW" type="number" inputmode="decimal" value="${XP.w}"></label><label class="sm">${t('h')}<input id="mxH" type="number" inputmode="decimal" value="${XP.h}"></label><label class="sm">${t('type')}<select id="mxT">${['single', 'double'].map(v => opt(v, XP.type, t(v))).join('')}</select></label></div><div id="mxOut"></div>
+  <h3>${t('mlAcc')}</h3><div class="sum"><span><b dir="ltr">${A.ml} / ${A.all}</b>${t('mlAccMl')}</span><span><b dir="ltr">${A.fo} / ${A.all}</b>${t('mlAccF')}</span></div><p class="hint">${t('mlAccNote')}</p>
+  <h3>${t('mlFix')} (${fixes.length})</h3>${rows ? `<div class="scx"><table><thead><tr><th></th><th>${t('mlWas')}</th><th>${t('mlHand')}</th><th>${t('mlNow')}</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="hint">${t('mlNoFix')}</p>`}`;
+}
+function mlTry() {
+  const { w, h, type } = XP, el = $('mxOut'); if (!(w > 0 && h > FORM.hole)) { el.innerHTML = ''; return; }
+  const s = samples(), tc = tcode({ type }), E = explainN(h, tc, s), C = explainCord(w, h, tc, s), c = calc({ type, mat: 'screen', w, h, qty: 1 }, s);
+  el.innerHTML = `<p><b>${t('intervals')}: ${E.n}</b> — ${t('mlWhy_' + E.why)}</p>${E.near.length ? `<table><thead><tr><th>${t('mlNear')}</th><th>${t('intervals')}</th><th>d</th><th>${t('mlVote')}</th></tr></thead><tbody>${E.near.map(x => `<tr><td><span dir="ltr">${x.r[0]}×${x.r[1]}</span> · ${t(x.r[2] ? 'double' : 'single')}</td><td>${x.n}</td><td>${r2(x.d)}</td><td>${x.w ? r2(x.w) : '—'}</td></tr>`).join('')}</tbody></table>` : ''}
+  ${Object.keys(E.votes).length ? `<p class="hint">${t('mlVotes')}: ${Object.entries(E.votes).sort((a, b) => b[1] - a[1]).map(([n, v]) => `<b>${n}</b> = ${r2(v)}`).join(' · ')}</p>` : ''}
+  <p><b>${t('cordL')}: ${c.longLen}</b> — ${C.cd ? `${c.base} ${C.cd > 0 ? '+' : '−'} ${Math.abs(C.cd)}` : t('mlWhy_formula')}</p>`;
+}
+// كود البرنامج: عرض وبحث، والتعديل بيفتح في GitHub
+const CD = { open: false, f: '', line: 0, q: '', txt: new Map() };
+// مكان العطل "app.js:120" → ['js/app.js', 120]
+const codeAt = s => { const m = /^([\w-]+\.js):(\d+)$/.exec(s || ''); return m && CODE_FILES.includes('js/' + m[1]) ? ['js/' + m[1], +m[2]] : null; };
+async function codeText(f) { if (!CD.txt.has(f)) { const r = await fetch(f); if (!r.ok) throw new Error(`${f} ${r.status}`); CD.txt.set(f, (await r.text()).replace(/\r/g, '')); } return CD.txt.get(f); }
+const codeEdit = f => `<a class="btn pri" href="${esc(editUrl(f))}" target="_blank" rel="noopener">${t('cdEdit')}</a>`;
+async function codeDraw() {
+  const box = $('cdIn'); if (!box) return;
+  if (!CD.f) {
+    box.innerHTML = `<p class="hint">${t('cdNote')}</p><p class="warn">⚠ ${t('cdWarn')}</p><label>${t('cdSearch')}<input id="cdQ" autocomplete="off" value="${esc(CD.q)}" placeholder="${esc(t('opt'))}"></label><div id="cdRes"></div>`;
+    $('cdQ').oninput = e => { CD.q = e.target.value; codeList(); };
+    return codeList();
+  }
+  const f = CD.f; box.innerHTML = `<p class="hint">${t('checking0')}</p>`;
+  let L; try { L = (await codeText(f)).split('\n'); } catch { L = null; }
+  if (CD.f !== f || !box.isConnected) return;
+  box.innerHTML = `<div class="btns"><button class="btn" id="cdBack">${t('cdBack')}</button>${codeEdit(f)}</div><b dir="ltr">${esc(f)}</b>${CD.line ? ` <span class="hint">${t('cdLine')} ${CD.line}</span>` : ''}
+  ${L ? `<div class="code" dir="ltr">${L.map((x, i) => `<div${i + 1 === CD.line ? ' class="on"' : ''}><i>${i + 1}</i><span>${esc(x) || ' '}</span></div>`).join('')}</div>` : `<p class="warn">${t('cdFail')}</p>`}`;
+  $('cdBack').onclick = () => { CD.f = ''; CD.line = 0; codeDraw(); };
+  const on = box.querySelector('.code .on'); if (on) { const c = on.parentElement; c.scrollTop = on.offsetTop - 40; }
+}
+async function codeList() {
+  const q = CD.q, d = t('cdF'), open = () => $('cdRes').querySelectorAll('[data-cf]').forEach(b => (b.onclick = () => { CD.f = b.dataset.cf; CD.line = +b.dataset.cl || 0; codeDraw(); }));
+  if (q.trim().length < 2) { $('cdRes').innerHTML = CODE_FILES.map(f => `<button class="cfile" data-cf="${f}"><b dir="ltr">${f}</b><span class="hint">${esc(d[f] || '')}</span></button>`).join(''); return open(); }
+  const texts = (await Promise.all(CODE_FILES.map(async f => { try { return [f, await codeText(f)]; } catch { return null; } }))).filter(Boolean);
+  if (CD.q !== q || !$('cdRes')) return;
+  const R = codeSearch(texts, q);
+  $('cdRes').innerHTML = R.length ? R.map(x => `<button class="cfile" data-cf="${x.f}" data-cl="${x.line}"><b dir="ltr">${x.f}:${x.line}</b><span class="snip" dir="auto">${esc(x.pre)}<mark>${esc(x.hit)}</mark>${esc(x.post)}</span></button>`).join('') : `<p class="hint">${t('cdNo')}</p>`;
+  open();
+}
 function diagHTML() {
   const D = devices(), E = allErrs(), I = dataIssues(), seen = U.diagSeen || 0, chg = Object.keys(FORM_DEFAULTS).filter(k => FORM[k] !== FORM_DEFAULTS[k]);
   return `<h2>${t('dgTitle')}</h2>
@@ -531,8 +609,11 @@ function diagHTML() {
   <div class="hint">${d.me ? `${t(STAT[syncState])}` : `${t('dgSeen')}: ${when(d.updatedAt)}`} · ${+d.wins || 0} ${t('windows')} · ${+d.pend || 0} ${t('notSynced')} · ${+d.kb || 0} KB${d.by ? ' · ' + esc(d.ua) : ''}</div></div>`).join('')}
   <p class="hint">${t('dgDevNote')}</p>
   <h3>${t('dgErrs')} (${E.length})</h3>${E.length ? E.map(e => `<div class="card"><div class="ch"><b>${t('dgK_' + e.k)}</b>${e.t > seen ? `<span class="tag fix">${t('dgNewTag')}</span>` : ''}<span class="hint">${esc(devLabel(e.d))} · ${when(e.t)}${e.n > 1 ? ` · ×${+e.n}` : ''}</span></div>
-  <div class="errm" dir="ltr">${esc(e.m)}</div><div class="hint" dir="ltr">${esc([e.v, e.s, e.view].filter(Boolean).join(' · '))}</div></div>`).join('') : `<p class="hint">${t('dgNone')}</p>`}
+  <div class="errm" dir="ltr">${esc(e.m)}</div><div class="hint" dir="ltr">${esc([e.v, e.s, e.view].filter(Boolean).join(' · '))}</div>${codeAt(e.s) ? `<button class="btn sm" data-cat="${esc(e.s)}">${t('cdAt')}</button>` : ''}</div>`).join('') : `<p class="hint">${t('dgNone')}</p>`}
   <div class="btns"><button class="btn pri" id="dgCopy">${t('dgCopy')}</button><button class="btn" id="dgSeen">${t('dgMark')}</button><button class="btn" id="dgOff">${t('dgOff')}</button></div>
+  <details id="cdBox"${CD.open ? ' open' : ''}><summary>${t('cdTitle')}</summary><div id="cdIn"></div></details>
+  <details id="orBox"${XP.or ? ' open' : ''}><summary>${t('orTitle')}</summary><div id="orIn"></div></details>
+  <details id="mlBox"${XP.ml ? ' open' : ''}><summary>${t('mlTitle')}</summary><div id="mlIn"></div></details>
   <h3>${t('dgData')} (${I.length})</h3>${I.length ? I.slice(0, 50).map(({ r, w }) => `<div class="card"><div class="ch"><b>${esc(r.cust || '—')} · <span dir="ltr">${esc(r.w)}×${esc(r.h)}</span></b><button class="btn sm" data-open="${esc(r.id)}">${t('open')}</button></div><div class="warn">${w.join(' · ')}</div><div class="hint">${esc(r.date)}${r.by ? ' · ' + esc(r.by) : ''}</div></div>`).join('') : `<p class="hint">${t('dgDataOk')}</p>`}
   ${chg.length ? `<p class="hint">${t('dgForm')}: <span dir="ltr">${chg.map(k => `${k} ${FORM_DEFAULTS[k]}→${FORM[k]}`).join(' · ')}</span></p>` : ''}<hr>`;
 }
@@ -545,6 +626,11 @@ async function copyText(s) {
 function bindDev() {
   if (!U.devMode) return;
   $('dgCopy').onclick = () => copyText(diagText());
+  const box = (id, k, draw) => { $(id).ontoggle = () => { if (XP[k] === $(id).open) return; XP[k] = $(id).open; if (XP[k]) draw(); }; if (XP[k]) draw(); };
+  box('orBox', 'or', orDraw); box('mlBox', 'ml', mlDraw);
+  $('cdBox').ontoggle = () => { CD.open = $('cdBox').open; if (CD.open && !$('cdIn').innerHTML) codeDraw(); };
+  if (CD.open) codeDraw();
+  $('app').querySelectorAll('[data-cat]').forEach(b => (b.onclick = () => { [CD.f, CD.line] = codeAt(b.dataset.cat); CD.open = true; $('cdBox').open = true; codeDraw(); $('cdBox').scrollIntoView(); }));
   $('dgSeen').onclick = () => { U.diagSeen = Date.now(); saveUI(); render(); };
   $('dgOff').onclick = () => { U.devMode = false; saveUI(); render(); };
   $('app').querySelectorAll('[data-open]').forEach(b => (b.onclick = () => { cur = store.records.find(r => r.id === b.dataset.open); U.view = 'calc'; U.cur = cur.id; saveUI(); render(); }));

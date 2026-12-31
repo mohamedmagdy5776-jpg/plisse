@@ -21,28 +21,31 @@ export const FIX_N = 1, FIX_CORD = 2;
 export const fixFlag = r => (r.ov?.n ? FIX_N : 0) | (r.ov?.cord ? FIX_CORD : 0);
 // الأقرب الأول، ولو نفس القرب: الأحدث الأول
 const nearest = list => list.sort((a, b) => a[0] - b[0] || b[2] - a[2]);
-export function suggestN(H, tc, samples) {
+export const suggestN = (H, tc, samples) => { const { n, src } = explainN(H, tc, samples); return { n, src }; };
+// نفس الاقتراح ومعاه السبب (شاشة المطوّر بتعرضه): why = fix | vote | formula
+export function explainN(H, tc, samples) {
   const av = H - FORM.hole;
   const all = nearest(samples.map((r, i) => [Math.abs(r[1] - H) + (r[2] === tc ? 0 : 1.5), r, i]));
   // تصليح بالإيد لنفس النوع وفي حدود 1 سم: آخر تصليح يكسب على طول
   const fx = all.find(([d, r]) => (r[5] & FIX_N) && r[2] === tc && d <= 1);
-  if (fx && fx[1][3] >= FORM.minN && av / fx[1][3] <= FORM.tolSp) return { n: fx[1][3], src: 'exp' };
-  const near = all.slice(0, 7).filter(x => x[0] <= 6);
+  if (fx && fx[1][3] >= FORM.minN && av / fx[1][3] <= FORM.tolSp) return { n: fx[1][3], src: 'exp', why: 'fix', near: [{ d: fx[0], r: fx[1], n: fx[1][3] }], votes: {} };
+  const near = all.slice(0, 7).filter(x => x[0] <= 6), list = near.map(([d, r]) => ({ d, r, n: Math.round(r[3] * av / (r[1] - FORM.hole)), w: 1 / (1 + d) }));
+  let votes = {};
   if (near.length >= 3) {
-    const c = {};
-    near.forEach(([d, r]) => { const n = Math.round(r[3] * av / (r[1] - FORM.hole)); c[n] = (c[n] || 0) + 1 / (1 + d); });
+    const c = votes; list.forEach(x => (c[x.n] = (c[x.n] || 0) + x.w));
     const best = +Object.entries(c).sort((a, b) => b[1] - a[1])[0][0];
-    if (best >= FORM.minN && av / best <= FORM.tolSp) return { n: best, src: 'exp' };
+    if (best >= FORM.minN && av / best <= FORM.tolSp) return { n: best, src: 'exp', why: 'vote', near: list, votes };
   }
-  return { n: Math.max(FORM.minN, Math.ceil(av / FORM.maxSp)), src: 'formula' };
+  return { n: Math.max(FORM.minN, Math.ceil(av / FORM.maxSp)), src: 'formula', why: 'formula', near: list, votes };
 }
-export function suggestCord(Wo, H, tc, samples) {
+export const suggestCord = (Wo, H, tc, samples) => explainCord(Wo, H, tc, samples).cd;
+export function explainCord(Wo, H, tc, samples) {
   // الدفتر مابيفيدش في الخيط (المعادلة لوحدها أدق)، فبنمشي بالمعادلة لحد ما يبقى فيه 3 تصليحات بالإيد متفقين
   const near = nearest(samples.map((r, i) => [Math.abs(r[0] - Wo) / 2 + Math.abs(r[1] - H) / 4 + (r[2] === tc ? 0 : 2), r[4], i, r[5]]).filter(x => x[3] & FIX_CORD)).slice(0, 5).filter(x => x[0] <= 6);
-  if (near.length < 3) return 0;
+  if (near.length < 3) return { cd: 0, near: near.length };
   const c = {}; near.forEach(([, v]) => (c[v] = (c[v] || 0) + 1));
   const [v, k] = Object.entries(c).sort((a, b) => b[1] - a[1])[0];
-  return k >= 3 ? +v : 0;
+  return { cd: k >= 3 ? +v : 0, near: near.length };
 }
 
 // w = {type:'single'|'double', mat, mat2, motion:'mid'|'full', mag, w, h, qty, ov:{n,cord,pl}}
