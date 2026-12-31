@@ -7,6 +7,7 @@ const VER = 'v34';
 import { draw2d, draw3d } from './viz.js';
 import { printSheets as ps } from './print.js';
 const printSheets = (h, ti) => ps(h, ti, SET());
+import { parse as chatParse } from './chat.js';
 import { planBars, planPaired, fillStock } from './optimize.js';
 
 const $ = id => document.getElementById(id);
@@ -483,21 +484,122 @@ function viewDev() {
   <h3>${t('bands')}</h3><table><tbody>${br}</tbody></table><h3>${t('cordStats')}</h3><p>+10: ${p10}% · −10: ${m10}% · ${t('formula')}: ${100 - p10 - m10}%</p>
   <p class="hint">${t('aiFile')}: ${ex ? `${t('aiDate')} ${new Date(ex.updatedAt).toLocaleString()}` : t('aiNone')}</p></section>`;
 }
+/* ---------- الشات ---------- */
+// الفهم في chat.js، وهنا الردود. أي طلب بيغيّر بيانات بيستنى تأكيد بزرار
+const CH = { log: [], draft: '' };
+const ltr = x => `<bdi dir="ltr">${esc(x)}</bdi>`;
+const fill = (k, o) => Object.entries(o).reduce((a, [x, v]) => a.replace(`{${x}}`, () => v), t(k));
+const money = x => `${r2(x).toLocaleString()} ${CUR()}`;
+const pName = id => t(PL[id] || id);
+function goCalc(r) { cur = r; U.view = 'calc'; U.cur = r.id; saveUI(); render(); }
+const say = (html, acts = []) => CH.log.push({ html, acts });
+const exActs = () => t('cEx').map(x => ({ l: x, f: () => chatAsk(x), keep: true }));
+function winList(list, max = 8) { return { html: list.length > max ? `<p class="hint">${fill('cMore', { n: list.length - max })}</p>` : '', acts: list.slice(0, max).map(r => ({ l: `${r.done ? '✓ ' : ''}${r.cust || '—'} · ${r.w}×${r.h}${r.qty > 1 ? ' ×' + r.qty : ''}`, f: () => { const x = store.live().find(y => y.id === r.id); x ? goCalc(x) : say(esc(t('cStale'))); }, keep: true })) }; }
+// أي زرار تأكيد بيشتغل مرة واحدة
+const confirmActs = (yes, l = t('cYes')) => [{ l, pri: true, f: yes }, { l: t('no'), f: () => say(esc(t('cCancel'))) }];
+function chatAsk(text) {
+  CH.log.push({ me: true, html: esc(text) });
+  try { chatReply(text); } catch (e) { console.warn(e); say(esc(t('cUnknown')), exActs()); }
+  CH.log = CH.log.slice(-60);
+}
+function chatReply(text) {
+  const all = store.live().filter(valid), s = samples(), costOf = r => cost(r, calc(r, s), P()).total;
+  const mats = matIds().map(id => ({ id, names: [...Object.values(T).map(L => L[id]), MATS[id].name].filter(Boolean).concat(id === 'blackout' ? ['معتمة', 'بلاك اوت'] : id === 'curtain' ? ['ستارة'] : []) }));
+  const q = chatParse(text, { today: today(), mats, custs: all.map(r => r.cust || ''), colors: all.flatMap(r => [r.color || '', r.color2 || '']) });
+  const sum = list => { const S = daySummary(list, s), n = f => list.filter(f).reduce((a, r) => a + (+r.qty || 1), 0); return `<p><b>${S.nW}</b> ${t('windows')} · ${n(r => r.done)} ${t('cMade')} · ${n(r => !r.done)} ${t('cLeft')}<br>${r2(S.area)} ${t('m2')} · ${t('cost')}: <b>${money(S.tot)}</b></p>`; };
+  const newest = list => [...list].sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.createdAt - a.createdAt);
+  const which = f => say(esc(t('cWhich')), q.cust.slice(0, 8).map(n => ({ l: n, f: () => f(n) })));
+  const winCheck = r => { const c = calc(r, s); return c.rows.every(x => x[1] > 0) && c.av > 0 ? c : null; };
+  if (q.k === 'help') return say(esc(t('cHelp')), exActs());
+  if (q.k === 'badDate') return say(esc(t('cBadDate')));
+  if (q.k === 'calc') {
+    const r = Object.assign(blank(), q.win), c = winCheck(r); if (!c) return say(esc(t('cBadSize')));
+    return say(`<p>${specs(r)}</p>${[r.w, r.h].some(v => v < 30 || v > 400) ? `<p class="warn">⚠ ${t('oddSize')}</p>` : ''}${table(r, c, false)}<p>${t('cost')}: <b>${money(cost(r, c, P()).total)}</b></p>`, [{ l: t('cOpenCalc'), f: () => goCalc(r) }]);
+  }
+  if (q.k === 'add') {
+    if (!q.cust.length) return say(esc(t('cWho')));
+    const ask = name => {
+      const r = Object.assign(blank(name), q.win, { date: q.date }); if (!winCheck(r)) return say(esc(t('cBadSize')));
+      const same = newest(all.filter(x => x.cust === name)), day = same.find(x => x.date === r.date); // نفس قاعدة الإكسيل: نفس الاسم والتاريخ = نفس الطلب
+      if (day) r.custId = day.custId; r.phone = (day || same[0])?.phone || '';
+      say(`<p>${esc(t('cAddQ'))}</p><p><b>${esc(name)}</b> · ${ltr(r.date)}<br>${specs(r)}</p>${[r.w, r.h].some(v => v < 30 || v > 400) ? `<p class="warn">⚠ ${t('oddSize')}</p>` : ''}<p>${t('cost')}: <b>${money(costOf(r))}</b></p>`,
+        confirmActs(() => { store.upsert(r); syncSoon(); say(esc(t('cAdded')), [{ l: t('open'), f: () => goCalc(r), keep: true }]); }));
+    };
+    return q.cust.length > 1 ? which(ask) : ask(q.cust[0]);
+  }
+  if (q.k === 'prices') {
+    const p = P(), ids = q.id ? [q.id] : PKf();
+    return say(`${q.id ? '' : `<p>${t('cPrices')}:</p>`}<table><tbody>${ids.map(id => `<tr><td>${esc(pName(id))}</td><td><b>${money(+p[id] || 0)}</b></td></tr>`).join('')}</tbody></table>`);
+  }
+  if (q.k === 'setPrice') {
+    if (!q.id || q.v === null) return say(esc(t('cSetWhat')));
+    const n = pName(q.id);
+    return say(esc(fill('cSetQ', { n, a: +P()[q.id] || 0, b: q.v })), confirmActs(() => { store.prices = { values: Object.assign({}, store.prices?.values || {}, { [q.id]: q.v }), updatedAt: Date.now() }; store.savePrices(); syncSoon(); say(esc(fill('cSetOk', { n, b: q.v }))); }));
+  }
+  if (q.k === 'stock') {
+    const st = STOCK(); if (!st.length) return say(esc(t('cStockNone')));
+    const g = {}; st.forEach(x => (g[`${x.prof === 'F' ? t('frameRod') : 'inL'}${x.color ? ' · ' + x.color : ''}`] ??= []).push(x.len));
+    return say(`<table><tbody>${Object.entries(g).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v.sort((a, b) => b - a).join(' · ')} ${t('cm')}</td></tr>`).join('')}</tbody></table>`);
+  }
+  if (q.k === 'status') {
+    const at = store.ui.lastSync;
+    return say(`<table><tbody><tr><td>${t('cVer')}</td><td>${ltr(VER)}</td></tr><tr><td>${t('setSync')}</td><td>${esc(syncText(syncState))}</td></tr>${isLinked() ? `<tr><td>${t('cUnsent')}</td><td>${pending()}</td></tr>${at ? `<tr><td>${t('cLastSync')}</td><td>${ltr(new Date(at).toLocaleString())}</td></tr>` : ''}` : ''}</tbody></table>${sum(all)}`);
+  }
+  if ((q.k === 'bars' || q.k === 'done') && q.range) return say(esc(t('cOneDay')));
+  if (q.k === 'bars') {
+    const pl = optPlans(q.day); if (!pl.length) return say(`${ltr(q.day)}: ${dayWins(q.day, 'done').length ? t('allDoneMsg') : t('noDay')}`);
+    const cell = X => X.count + (X.stockBars?.length ? ` + ${X.stockBars.length} ${t('offcutN')}` : ''), long = pl.flatMap(g => [...g.F.tooLong, ...g.I.tooLong]);
+    return say(`<p>${ltr(q.day)}</p><table><thead><tr><th>${t('color')}</th><th>${t('frameRod')}</th><th>inL</th></tr></thead><tbody>${pl.map(g => `<tr><td>${esc(g.name) || t('noColor')}</td><td>${cell(g.F)}</td><td>${cell(g.I)}</td></tr>`).join('')}<tr><td><b>${t('totalRods')}</b></td><td><b>${pl.reduce((a, g) => a + g.F.count, 0)}</b></td><td><b>${pl.reduce((a, g) => a + g.I.count, 0)}</b></td></tr></tbody></table>${long.length ? `<p class="warn">${t('tooLong')}: ${long.map(x => x.len).join(' · ')}</p>` : ''}${pl.some(g => g.F.checking || g.I.checking) ? `<p class="hint">${t('cApprox')}</p>` : ''}`,
+      [{ l: t('opt'), f: () => { U.day = q.day; U.view = 'opt'; saveUI(); render(); }, keep: true }]);
+  }
+  if (q.k === 'done') {
+    const ids = dayWins(q.day).map(r => r.id); if (!ids.length) return say(`${ltr(q.day)}: ${dayWins(q.day, 'done').length ? t('allDoneMsg') : t('noDay')}`);
+    return say(esc(fill('cDoneQ', { n: ids.length, d: q.day })), confirmActs(() => { say(esc(t('cDoneOk'))); setDone(ids.filter(id => store.live().some(r => r.id === id && !r.done)), true); }));
+  }
+  if (q.k === 'cust' || q.k === 'phone') {
+    const show = name => { const list = newest(all.filter(r => (r.cust || '').trim() === name)), tel = list.find(r => r.phone)?.phone;
+      const head = `<p><b>${esc(name)}</b> · ${tel ? `<a href="tel:${esc(tel.replace(/[^\d+]/g, ''))}">${ltr(tel)}</a>` : t('cNoPhone')}</p>`;
+      if (q.k === 'phone') return say(head); const L = winList(list); say(head + sum(list) + L.html, L.acts); };
+    return q.cust.length > 1 ? which(show) : show(q.cust[0]);
+  }
+  if (q.k === 'todo') { const list = newest(all.filter(r => !r.done)); if (!list.length) return say(esc(t('cAllDone'))); const L = winList(list); return say(sum(list) + L.html, L.acts); }
+  if (q.k === 'work') {
+    const list = newest(all.filter(r => r.date >= q.from && r.date <= q.to)), head = `<p>${t(q.from === q.to ? 'date' : 'cPer')}: ${ltr(q.from)}${q.to !== q.from ? (RTL.includes(U.lang) ? ' ← ' : ' → ') + ltr(q.to) : ''}</p>`;
+    if (!list.length) return say(head + esc(t('cNoWork'))); const L = winList(list); return say(head + sum(list) + L.html, L.acts);
+  }
+  if (q.k === 'totals') return say(`<p>${new Set(all.map(r => (r.cust || '').trim()).filter(Boolean)).size} ${t('cCusts')}</p>` + sum(all));
+  say(esc(t('cUnknown')), exActs());
+}
+function viewChat() {
+  const b = (a, i, j) => `<button class="btn sm${a.pri ? ' pri' : ''}" data-ca="${i}.${j}">${esc(a.l)}</button>`;
+  const first = `<div class="msg"><p>${t('cIntro')}</p><div class="chips">${t('cEx').map((x, j) => `<button class="btn sm" data-ex="${j}">${esc(x)}</button>`).join('')}</div><p class="hint">${t('cHelp')}</p></div>`;
+  return `<section class="panel chat"><div id="cLog" aria-live="polite">${first}${CH.log.map((m, i) => `<div class="msg${m.me ? ' me' : ''}">${m.html}${m.acts?.length ? `<div class="chips">${m.acts.map((a, j) => b(a, i, j)).join('')}</div>` : ''}</div>`).join('')}</div>
+  <form id="cForm"><input id="cIn" autocomplete="off" enterkeyhint="send" aria-label="${t('chat')}" placeholder="${esc(t('cPh'))}" value="${esc(CH.draft)}"><button class="btn pri">${t('cSend')}</button></form></section>`;
+}
+function bindChat() {
+  const again = () => { if (U.view === 'chat') render(); };
+  $('cIn').oninput = e => { CH.draft = e.target.value; };
+  $('cForm').onsubmit = e => { e.preventDefault(); const x = $('cIn').value.trim(); if (!x) return; CH.draft = ''; chatAsk(x); again(); $('cIn')?.focus(); };
+  document.querySelectorAll('[data-ex]').forEach(b => (b.onclick = () => { chatAsk(t('cEx')[+b.dataset.ex]); again(); }));
+  document.querySelectorAll('[data-ca]').forEach(b => (b.onclick = () => { const [i, j] = b.dataset.ca.split('.').map(Number), m = CH.log[i], a = m.acts[j]; if (!a.keep) m.acts = []; a.f(); again(); }));
+  // آخر رد يبان من أوله
+  if (CH.log.length) { const ms = document.querySelectorAll('#cLog .msg'), me = [...ms].reverse().find(x => x.classList.contains('me')); const last = ms[ms.length - 1]; (last.offsetHeight > innerHeight * .6 && me ? me : last).scrollIntoView({ block: last.offsetHeight > innerHeight * .6 ? 'start' : 'end' }); }
+}
 /* ---------- الهيكل ---------- */
 const STAT = { ok: 'syncOk', off: 'syncOff', syncing: 'syncing', err: 'syncErr', setup: 'setup', expired: 'syncExpired', badkey: 'badKey' };
 let syncState = 'off';
 function syncText(s) { const n = pending(); return t(STAT[s]) + (n && s === 'err' ? ` · ${n} ${t('notSynced')}` : ''); }
-function status(s) { syncState = s; if (s === 'ok') freezeOld(); const e = $('sync'); if (e) { e.textContent = syncText(s); e.className = 'sync ' + s; } const b = $('bLogin'); if (b) b.hidden = isLinked(); if (s === 'ok' && arguments[1] && U.view !== 'calc') render(); }
+function status(s) { syncState = s; if (s === 'ok') freezeOld(); const e = $('sync'); if (e) { e.textContent = syncText(s); e.className = 'sync ' + s; } const b = $('bLogin'); if (b) b.hidden = isLinked(); if (s === 'ok' && arguments[1] && U.view !== 'calc' && U.view !== 'chat') render(); }
 function render() {
   applyLook(); applyForm();
   document.documentElement.lang = U.lang; document.documentElement.dir = RTL.includes(U.lang) ? 'rtl' : 'ltr';
   $('hdr').innerHTML = `<div><h1>${t('title')}</h1><span id="sync" class="sync ${syncState}">${syncText(syncState)}</span> <span class="hint">${VER}</span></div>
-  <nav>${['calc', 'day', 'opt', 'reuse', 'hist', 'prices', 'form', 'set', 'dev'].map(v => `<button data-v="${v}" aria-pressed="${U.view === v}">${t(v)}</button>`).join('')}
+  <nav>${['calc', 'day', 'chat', 'opt', 'reuse', 'hist', 'prices', 'form', 'set', 'dev'].map(v => `<button data-v="${v}" aria-pressed="${U.view === v}">${t(v)}</button>`).join('')}
   <button id="bLogin"${isLinked() ? ' hidden' : ''}>${t('login')}</button></nav>`;
   $('hdr').querySelectorAll('[data-v]').forEach(b => (b.onclick = () => { if (U.view === 'calc' && b.dataset.v !== 'calc') { flush(); cur = blank(); U.cur = null; } U.view = b.dataset.v; saveUI(); render(); syncNow(); }));
   $('bLogin').onclick = () => signIn();
   $('sync').onclick = () => syncNow();
-  const v = { calc: [viewCalc, bindCalc], day: [viewDay, bindDay], form: [viewForm, bindForm], reuse: [viewReuse, bindReuse], set: [viewSet, bindSet], opt: [viewOpt, bindOpt], hist: [viewHist, bindHist], prices: [viewPrices, bindPrices], dev: [viewDev, () => {}] }[U.view] || [viewCalc, bindCalc];
+  const v = { calc: [viewCalc, bindCalc], day: [viewDay, bindDay], chat: [viewChat, bindChat], form: [viewForm, bindForm], reuse: [viewReuse, bindReuse], set: [viewSet, bindSet], opt: [viewOpt, bindOpt], hist: [viewHist, bindHist], prices: [viewPrices, bindPrices], dev: [viewDev, () => {}] }[U.view] || [viewCalc, bindCalc];
   $('app').innerHTML = v[0](); v[1]();
 }
 render();
