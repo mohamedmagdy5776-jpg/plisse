@@ -6,13 +6,13 @@ Hosted on GitHub Pages: https://mohamedmagdy5776-jpg.github.io/plisse/plisse/ �
 ## Every change — checklist
 1. Bump `VER` in `js/app.js` (shown in the header, e.g. `v31`) **and** `const V = 'plisse-vNN'` in `sw.js` (same number). Without this phones keep the old cached version.
 2. New JS/asset files must be added to the `FILES` list in `sw.js` (offline cache).
-3. Run tests: `node tests/engine.test.js` and `node tests/optimize.test.js` and `node tests/diag.test.js` (all ✓).
+3. Run tests: `node tests/engine.test.js`, `node tests/optimize.test.js`, `node tests/chat.test.js` and `node tests/diag.test.js` (all ✓).
 4. Check in a browser (`npx serve -l 8080 .` inside `plisse/`), RTL Arabic + phone width ~360px.
 5. Commit with a short message, push to `main`.
 Never commit secrets: the Apps Script KEY / `apps-script/Code.gs` is NOT in the repo and must stay out.
 
 ## Structure (vanilla JS ES modules, no build step)
-- `index.html`, `css/app.css`, `js/app.js` — UI. Tabs: calc (الحساب) / day (شغل اليوم) / opt (أقصى استفادة) / reuse (إعادة الاستخدام) / hist (السجل) / prices (الأسعار) / form (المعادلات) / set (الإعدادات) / dev (المطور).
+- `index.html`, `css/app.css`, `js/app.js` — UI. Tabs: calc (الحساب) / day (شغل اليوم) / chat (الشات) / opt (أقصى استفادة) / reuse (إعادة الاستخدام) / hist (السجل) / prices (الأسعار) / form (المعادلات) / set (الإعدادات) / dev (المطور).
 - `js/engine.js` — ALL formulas (cut list, holes, cords, pleats, cost). Numbers come from `FORM` (editable in the «المعادلات» tab, synced in `prices.values.form`), materials from `MATS` (built-in + custom `m_*`). Change defaults only here and add a case to `tests/engine.test.js`.
 - `js/optimize.js` — 1D cutting stock: FFD / best-fill / branch & bound, Martello–Toth L2 bound, waste consolidation, two-bars-together (`planPaired`), offcuts (`fillStock`).
 - `js/exact.js` — exact solver: Gilmore–Gomory column generation + HiGHS (WASM in `js/vendor/`), lexicographic: fewest new bars → use confirmed offcuts → consolidate waste. Runs async only when the fast plan isn't proven or offcuts are confirmed.
@@ -21,6 +21,7 @@ Never commit secrets: the Apps Script KEY / `apps-script/Code.gs` is NOT in the 
 - `js/sync-drive.js` — sync through Google Apps Script web app (no Google sign-in). Device links once via `<app>/#link=<url>|<KEY>`. Server merges under LockService and makes a daily backup.
 - `js/diag.js` — problem log (`plisse.diag`, last 20, no customer data, links stripped). Developer mode = 5 taps on the version number (`U.devMode`, per device; hidden, not protected). Each device publishes one record `{id:'dev_*', kind:'dev', deleted:true}` through the normal sync; it must stay `deleted` and without w/h so older versions ignore it.
 - `js/viz.js` 2D/3D drawing (three.js r128 vendored) · `js/print.js` print/PDF · `js/i18n.js` ar/en/nl strings (add every new key to all three).
+- `js/chat.js` — rule-based request parser for the chat tab (Arabic, some en/nl; no AI, nothing leaves the device). Pure: text → intent. Replies live in `app.js` (`chatReply`); anything that changes data waits for a confirm button. New phrasing = add a case to `tests/chat.test.js`.
 - `ai/learn.js` — optional Node script producing `expertise.json`.
 
 ## Confirmed business rules (cm) — defaults, editable in «المعادلات»
