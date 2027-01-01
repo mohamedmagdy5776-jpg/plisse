@@ -5,12 +5,13 @@ import { calc, cost, PRICE_DEFAULTS, tcode, MATS, FORM, FORM_DEFAULTS, setForm, 
 import { HISTORY } from './history.js';
 import { store, uid, withStockList, hashId } from './store.js';
 import { initSync, signIn, syncSoon, syncNow, pending, isLinked } from './sync-drive.js';
-const VER = 'v35';
+const VER = 'v36';
 import { draw2d, draw3d } from './viz.js';
 import { printSheets as ps } from './print.js';
 const printSheets = (h, ti) => ps(h, ti, SET());
 import { parse as chatParse } from './chat.js';
-import { planBars, planPaired, fillStock } from './optimize.js';
+import { planBars, planPaired, fillStock, countBars } from './optimize.js';
+import { sumWins, byPeriod, barJobs } from './summary.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -356,25 +357,74 @@ function bindReuse() {
   document.querySelectorAll('[data-o]').forEach(el => (el.onchange = () => { const v = Object.assign({}, store.prices?.values || {}); v.opt = Object.assign(OPT(), { [el.dataset.o]: +el.value || 0 }); store.prices = { values: v, updatedAt: Date.now() }; store.savePrices(); syncSoon(); }));
 }
 /* ---------- السجل ---------- */
-function viewHist() { const del = store.records.filter(r => r.deleted && valid(r)).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-  return `<section class="panel"><label>${t('search')}<input id="q" value="${esc(U.q)}"></label><div id="hl"></div>
+// كل عميل معاه ملخصه، وتبويبات للشهور والسنين. الأعواد بتتحسب في الخلفية عشان الشاشة ماتقفش
+const HV = ['hCust', 'hMonth', 'hYear'], hView = () => (HV.includes(U.histTab) ? U.histTab : 'hCust');
+const BARS = new Map(); // عدد الأعواد لكل مجموعة قطع اتحسبت قبل كده
+const HS = { jobs: [], run: 0, open: new Set(), calc: new Map(), sm: null };
+const whole = x => Math.round(x).toLocaleString();
+// الحساب بيتعمل مرة واحدة لكل شباك في الفتحة الواحدة للسجل
+function hGet(r) { let x = HS.calc.get(r.id); if (!x) { const c = calc(r, HS.sm ??= samples()); HS.calc.set(r.id, x = { c, k: cost(r, c, P()) }); } return x; }
+function barOne(j, peek) {
+  const o = OPT(), key = JSON.stringify([j.prof === 'F' && o.pair ? 2 : 1, j.prof === 'F' ? o.barF : o.barI, o.kerf, o.trim, j.lens]);
+  if (!BARS.has(key) && !peek) BARS.set(key, countBars(j.lens.map(len => ({ len })), { bar: j.prof === 'F' ? o.barF : o.barI, kerf: o.kerf, trim: o.trim }, j.prof === 'F' && !!o.pair, 300).count);
+  return BARS.get(key);
+}
+// مكان رقم الأعواد: بيتملي لما الحساب يخلص. prof فاضي = الفريم + inL
+const barSlot = (id, prof = '') => `<span data-bars="${id}" data-prof="${prof}">…</span>`;
+function fillBars() {
+  document.querySelectorAll('#hl [data-bars]').forEach(el => {
+    let n = 0; for (const j of HS.jobs[+el.dataset.bars]) { if (el.dataset.prof && j.prof !== el.dataset.prof) continue; const v = barOne(j, true); if (v === undefined) return; n += v; }
+    el.textContent = n.toLocaleString(); el.removeAttribute('data-bars');
+  });
+}
+function runBars() {
+  const run = ++HS.run, todo = HS.jobs.flat(); let i = 0;
+  const step = () => { if (run !== HS.run || U.view !== 'hist') return; const until = Date.now() + 25; try { while (i < todo.length && Date.now() < until) barOne(todo[i++]); } catch (e) { logErr('app', e); return; } fillBars(); if (i < todo.length) setTimeout(step, 0); };
+  step();
+}
+function sumTiles(S, id, cls = '') {
+  return `<div class="tiles ${cls}"><span><b>${S.n.toLocaleString()}</b>${t('windows')}</span><span><b>${barSlot(id)}</b>${t('rods')}</span><span><b>${r2(S.area).toLocaleString()}</b>${t('m2')}</span><span><b>${whole(S.cost)}</b>${t('hCost')} (${esc(CUR())})</span></div>`;
+}
+function sumMore(S, id, key) {
+  const row = (a, b) => `<tr><td>${a}</td><td>${b}</td></tr>`, U3 = { m2: t('m2'), m: t('m') };
+  return `<details data-ho="${esc(key)}"${HS.open.has(key) ? ' open' : ''}><summary>${t('hMore')}</summary><table class="cost"><tbody>
+  ${row(t('hDone'), S.done)}${S.single ? row(t('single'), S.single) : ''}${S.double ? row(t('double'), S.double) : ''}${row(t('frameRod'), `${barSlot(id, 'F')} ${t('rods')}`)}${row(t('inlRod'), `${barSlot(id, 'I')} ${t('rods')}`)}</tbody></table>
+  <h3>${t('cost')}</h3><table class="cost"><tbody>${Object.entries(S.lines).map(([k, l]) => `<tr><td>${t(k)}</td><td class="hint">${U3[l.unit] ? `${r2(l.qty).toLocaleString()} ${U3[l.unit]}` : ''}</td><td>${whole(l.total)}</td></tr>`).join('')}<tr class="tot"><td>${t('total')}</td><td></td><td>${whole(S.cost)} ${esc(CUR())}</td></tr></tbody></table></details>`;
+}
+const addJobs = wins => HS.jobs.push(barJobs(wins, hGet, colorKey)) - 1;
+const perName = k => (!k ? t('hNoDate') : k.length === 4 ? k : new Date(k + '-15T12:00:00').toLocaleDateString(U.lang === 'ar' ? 'ar-EG-u-nu-latn' : U.lang, { month: 'long', year: 'numeric' }));
+function viewHist() { HS.calc.clear(); HS.sm = null; const v = hView(), del = store.records.filter(r => r.deleted && valid(r)).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  return `<section class="panel"><div class="tabs">${HV.map(k => `<button class="btn${k === v ? ' pri' : ''}" data-ht="${k}" aria-pressed="${k === v}">${t(k)}</button>`).join('')}</div>
+  ${v === 'hCust' ? `<label>${t('search')}<input id="q" value="${esc(U.q)}"></label>` : ''}<p class="hint">${t(v === 'hCust' ? 'hBarsCust' : 'hBarsPer')}</p><div id="hl"></div>
   <div class="btns"><button class="btn" id="hCsv">${t('csvAll')}</button></div>
   ${del.length ? `<details class="donebox"><summary>${t('trash')} (${del.length})</summary><table><tbody>${del.slice(0, 100).map(r => `<tr><td>${esc(r.cust || '—')}</td><td dir="ltr">${r.w}×${r.h}</td><td>${esc(r.date)}</td><td class="hint">${esc(r.by || '')}</td><td><button class="btn sm" data-restore="${r.id}">${t('restore')}</button></td></tr>`).join('')}</tbody></table></details>` : ''}</section>`; }
 function histList() {
+  HS.jobs = []; $('hl').innerHTML = (hView() === 'hCust' ? histCust() : histPer(hView() === 'hYear' ? 4 : 7)) || `<p class="hint">${t('empty')}</p>`; runBars();
+}
+function histCust() {
   const q = U.q.trim().toLowerCase(), groups = new Map();
   store.live().forEach(r => { if (!groups.has(r.custId)) groups.set(r.custId, []); groups.get(r.custId).push(r); });
   const G = [...groups.values()].map(w => w.sort((a, b) => a.createdAt - b.createdAt)).filter(w => !q || w.some(r => `${r.cust} ${r.date} ${r.w}x${r.h} ${r.w}×${r.h} ${r.w} ${r.h} ${r.room} ${r.color || ''} ${r.color2 || ''}`.toLowerCase().includes(q)))
     .sort((a, b) => Math.max(...b.map(r => r.updatedAt || 0)) - Math.max(...a.map(r => r.updatedAt || 0)));
-  $('hl').innerHTML = G.length ? G.slice(0, 200).map(w => `<div class="card"><div class="ch"><b>${esc(w[0].cust || '—')}</b><span class="hint">${esc(w[0].date)} · ${w.length} ${t('windows')}</span><button class="btn sm" data-pdf="${w[0].custId}">${t('pdf')}</button></div>
-    <div class="chips">${w.map(r => `<button class="btn sm" data-open="${r.id}" title="${esc(r.by || '')}">${r.done ? '✓ ' : ''}${r.w}×${r.h}${r.qty > 1 ? ' ×' + r.qty : ''} · ${t(r.type)}</button>`).join('')}</div></div>`).join('') : `<p class="hint">${t('empty')}</p>`;
+  return G.slice(0, 200).map(w => { const ok = w.filter(valid), S = sumWins(ok, hGet), id = addJobs(ok);
+    return `<div class="card"><div class="ch"><b>${esc(w[0].cust || '—')}</b><span class="hint">${esc(w[0].date)}</span><button class="btn sm" data-pdf="${w[0].custId}">${t('pdf')}</button></div>
+    ${ok.length ? sumTiles(S, id) : ''}<div class="chips">${w.map(r => `<button class="btn sm" data-open="${r.id}" title="${esc(r.by || '')}">${r.done ? '✓ ' : ''}${r.w}×${r.h}${r.qty > 1 ? ' ×' + r.qty : ''} · ${t(r.type)}</button>`).join('')}</div>${ok.length ? sumMore(S, id, 'c' + w[0].custId) : ''}</div>`; }).join('');
+}
+function histPer(len) {
+  return byPeriod(store.live().filter(valid), len).map(([k, w]) => { const S = sumWins(w, hGet), id = addJobs(w);
+    const months = len === 4 && k ? `<div class="scx"><table class="mon"><thead><tr><th>${t('hMon')}</th><th>${t('windows')}</th><th>${t('rods')}</th><th>${t('hCost')}</th></tr></thead><tbody>${byPeriod(w, 7).map(([m, x]) => { const s = sumWins(x, hGet); return `<tr><td>${esc(perName(m).replace(k, '').trim())}</td><td>${s.n}</td><td>${barSlot(addJobs(x))}</td><td>${whole(s.cost)}</td></tr>`; }).join('')}</tbody></table></div>` : '';
+    return `<div class="card"><div class="ch"><b class="per">${esc(perName(k))}</b><span class="hint">${t('hCust')}: ${S.custs}</span></div>${sumTiles(S, id, 'big')}${months}${sumMore(S, id, 'p' + k)}</div>`; }).join('');
 }
 function bindHist() {
-  $('q').oninput = e => { U.q = e.target.value; saveUI(); histList(); };
+  if ($('q')) $('q').oninput = e => { U.q = e.target.value; saveUI(); histList(); };
+  document.querySelectorAll('[data-ht]').forEach(b => (b.onclick = () => { U.histTab = b.dataset.ht; saveUI(); render(); }));
   $('hCsv').onclick = () => csvExport(store.live().filter(valid), 'plisse-sijil');
   document.querySelectorAll('[data-restore]').forEach(b => (b.onclick = () => { const r = store.records.find(x => x.id === b.dataset.restore); r.deleted = false; store.upsert(r); syncSoon(); render(); }));
   $('hl').onclick = e => { const o = e.target.closest('[data-open]'), p = e.target.closest('[data-pdf]');
     if (o) { cur = store.records.find(r => r.id === o.dataset.open); U.view = 'calc'; U.cur = cur.id; saveUI(); render(); }
     if (p) pdfCustomer(p.dataset.pdf); };
+  // التفاصيل المفتوحة تفضل مفتوحة لما المزامنة تحدّث الشاشة
+  $('hl').addEventListener('toggle', e => { const k = e.target.dataset?.ho; if (k) HS.open[e.target.open ? 'add' : 'delete'](k); }, true);
   histList();
 }
 /* ---------- الأسعار ---------- */
