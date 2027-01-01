@@ -7,7 +7,8 @@ export function planBars(pieces, opts = {}) {
   const key = JSON.stringify([pieces, opts]); if (memo.has(key)) return memo.get(key);
   const r = plan(pieces, opts); if (memo.size > 200) memo.clear(); memo.set(key, r); return r;
 }
-function plan(pieces, { bar = 650, kerf = 0.5, trim = 2 } = {}) {
+// أقل عدد أعواد من غير ترتيب الهالك (ده اللي بياخد وقت) — plan و countBars بيبدأوا من هنا
+function fewest(pieces, { bar = 650, kerf = 0.5, trim = 2 } = {}, ms = 700) {
   const cap = Math.round((bar - 2 * trim + kerf) * U), k = Math.round(kerf * U);
   const items = pieces.map((p, i) => ({ ...p, i, w: Math.round(p.len * U) + k }));
   const tooLong = items.filter(x => x.w > cap), rest = items.filter(x => x.w <= cap);
@@ -15,7 +16,18 @@ function plan(pieces, { bar = 650, kerf = 0.5, trim = 2 } = {}) {
   let pick = (b.length < a.length || (b.length === a.length && maxRest(b, cap) > maxRest(a, cap))) ? b : a;
   const lb = Math.max(Math.ceil(rest.reduce((t, x) => t + x.w, 0) / cap), lowerBound(rest, { bar, kerf, trim }));
   let proven = pick.length === lb;
-  for (let kk = lb; kk < pick.length; kk++) { const ex = exact(rest, cap, kk, 2000000, Date.now() + 700); if (ex) { pick = ex; proven = true; break; } if (ex === null) break; if (kk === pick.length - 1) proven = true; }
+  for (let kk = lb; kk < pick.length; kk++) { const ex = exact(rest, cap, kk, 2000000, Date.now() + ms); if (ex) { pick = ex; proven = true; break; } if (ex === null) break; if (kk === pick.length - 1) proven = true; }
+  return { pick, proven, lb, cap, rest, tooLong };
+}
+// العدد بس، لملخصات السجل: نفس عدد «أقصى استفادة» من غير رسم ولا فضلات
+export function countBars(pieces, opts = {}, pair = false, ms = 700) {
+  const one = list => { const r = fewest(list, opts, ms); return { count: r.pick.length, proven: r.proven }; };
+  if (!pair) return one(pieces);
+  const { half, single } = twins(pieces), A = one(half), B = one(single);
+  return { count: A.count * 2 + B.count, proven: A.proven && B.proven };
+}
+function plan(pieces, opts = {}) {
+  const { bar = 650, kerf = 0.5, trim = 2 } = opts, f = fewest(pieces, opts), { proven, lb, cap, rest, tooLong } = f; let pick = f.pick;
   // نفس عدد الأعواد، بس نلم الهالك كله في عود واحد عشان تطلع فضلة كبيرة تنفع بعدين
   if (pick.length > 1) {
     const k = pick.length, until = Date.now() + 400; let lo = 0, hi = Math.min(...pick.map(g => g.reduce((t, x) => t + x.w, 0))), best = null;
@@ -75,10 +87,14 @@ function exactCaps(items, caps, limit, until = Infinity) {
 
 // عودين مع بعض: القطع اللي ليها توأم بنفس الطول بتتقسم نصين متطابقين؛
 // النص بيترتب على أعواد وكل عود منهم بيتقطع ×2 (عودين فوق بعض). القطع الفردية بتتقطع لوحدها.
-export function planPaired(pieces, opts) {
+function twins(pieces) {
   const by = new Map(); pieces.forEach(p => { const k = String(p.len); if (!by.has(k)) by.set(k, []); by.get(k).push(p); });
   const half = [], single = [];
   by.forEach(list => { for (let i = 0; i + 1 < list.length; i += 2) half.push({ ...list[i], label: list[i].label === list[i + 1].label ? list[i].label : `${list[i].label} / ${list[i + 1].label}`, who: list[i].who === list[i + 1].who ? list[i].who : `${list[i].who} / ${list[i + 1].who}` }); if (list.length % 2) single.push(list[list.length - 1]); });
+  return { half, single };
+}
+export function planPaired(pieces, opts) {
+  const { half, single } = twins(pieces);
   const A = planBars(half, opts), B = planBars(single, opts);
   const bars = A.bars.map(b => ({ ...b, x2: true })).concat(B.bars);
   const count = A.count * 2 + B.count, bar = opts.bar || 650, used = pieces.reduce((s, p) => s + p.len, 0) - B.tooLong.reduce((s, p) => s + p.len, 0) - A.tooLong.reduce((s, p) => s + 2 * p.len, 0);

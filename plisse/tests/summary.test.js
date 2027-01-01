@@ -1,0 +1,22 @@
+import { sumWins, byPeriod, barJobs } from '../js/summary.js';
+import { countBars, planBars, planPaired } from '../js/optimize.js';
+import { calc, cost, PRICE_DEFAULTS as P } from '../js/engine.js';
+import { HISTORY as H } from '../js/history.js';
+let ok = 0, bad = 0; const T = (n, c) => { c ? ok++ : bad++; if (!c) console.log('✗ ' + n); };
+const w = (o) => ({ type: 'single', mat: 'screen', motion: 'mid', w: 100, h: 200, qty: 1, ov: {}, color: 'أبيض', date: '2026-12-30', cust: 'أ', ...o });
+const get = r => { const c = calc(r, H); return { c, k: cost(r, c, P) }; }, key = r => r.color;
+const A = [w({}), w({ qty: 3, done: 1 }), w({ type: 'double', mat2: 'cell', date: '2026-11-02', cust: 'ب' }), w({ date: '2027-01-01', cust: 'أ ' }), w({ date: '' })];
+const S = sumWins(A, get), near = (a, b) => Math.abs(a - b) < 1e-6;
+T('العدد بيحسب الكمية', S.n === 7 && S.done === 3 && S.single === 6 && S.double === 1); T('العملاء من غير تكرار', S.custs === 2);
+T('التكلفة = مجموع الشبابيك', near(S.cost, A.reduce((a, r) => a + get(r).k.total, 0))); T('البنود = الإجمالي', near(Object.values(S.lines).reduce((a, l) => a + l.total, 0), S.cost));
+const M = byPeriod(A, 7), Y = byPeriod(A, 4);
+T('الشهور الأحدث الأول', M.map(x => x[0]).join() === '2027-01,2026-12,2026-11,'); T('السنين', Y.map(x => x[0]).join() === '2027,2026,' && Y[1][1].length === 3);
+const J = barJobs(A, get, key); T('كل يوم لوحده، فريم وinL', J.length === 8);
+const d = J.find(j => j.prof === 'F' && j.lens.length === 16); T('نفس اليوم واللون مع بعض', !!d);
+T('لون تاني = عود تاني', barJobs([w({}), w({ color: 'بني' })], get, key).length === 4);
+const sum = L => L.reduce((a, j) => a + countBars(j.lens.map(len => ({ len }))).count, 0);
+T('أعواد السنة = مجموع شهورها', sum(barJobs(Y[1][1], get, key)) === byPeriod(Y[1][1], 7).reduce((a, [, x]) => a + sum(barJobs(x, get, key)), 0));
+let same = true; for (let i = 0; i < 25; i++) { const p = H.slice(i * 8, i * 8 + 4).flatMap(r => [r[0] - 2.5, r[0] - 2.5, r[1] - 6, r[1] - 6]).map(len => ({ len, label: '', who: '' }));
+  if (countBars(p).count !== planBars(p).count || countBars(p, {}, true).count !== planPaired(p, {}).count) same = false; }
+T('نفس عدد «أقصى استفادة»', same); T('من غير قطع = صفر', countBars([]).count === 0);
+console.log(`${ok} ✓  ${bad} ✗`); process.exit(bad ? 1 : 0);
