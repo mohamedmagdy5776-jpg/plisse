@@ -5,7 +5,7 @@ import { calc, cost, PRICE_DEFAULTS, tcode, MATS, FORM, FORM_DEFAULTS, setForm, 
 import { HISTORY } from './history.js';
 import { store, uid, withStockList, hashId } from './store.js';
 import { initSync, signIn, syncSoon, syncNow, pending, isLinked } from './sync-drive.js';
-const VER = 'v36';
+const VER = 'v37';
 import { draw2d, draw3d } from './viz.js';
 import { printSheets as ps } from './print.js';
 const printSheets = (h, ti) => ps(h, ti, SET());
@@ -388,7 +388,7 @@ function sumTiles(S, id, cls = '') {
 function sumMore(S, id, key) {
   const row = (a, b) => `<tr><td>${a}</td><td>${b}</td></tr>`, U3 = { m2: t('m2'), m: t('m') };
   return `<details data-ho="${esc(key)}"${HS.open.has(key) ? ' open' : ''}><summary>${t('hMore')}</summary><table class="cost"><tbody>
-  ${row(t('hDone'), S.done)}${S.single ? row(t('single'), S.single) : ''}${S.double ? row(t('double'), S.double) : ''}${row(t('frameRod'), `${barSlot(id, 'F')} ${t('rods')}`)}${row(t('inlRod'), `${barSlot(id, 'I')} ${t('rods')}`)}</tbody></table>
+  ${key[0] === 'c' ? row(t('hDone'), S.done) : ''}${S.single ? row(t('single'), S.single) : ''}${S.double ? row(t('double'), S.double) : ''}${row(t('frameRod'), `${barSlot(id, 'F')} ${t('rods')}`)}${row(t('inlRod'), `${barSlot(id, 'I')} ${t('rods')}`)}</tbody></table>
   <h3>${t('cost')}</h3><table class="cost"><tbody>${Object.entries(S.lines).map(([k, l]) => `<tr><td>${t(k)}</td><td class="hint">${U3[l.unit] ? `${r2(l.qty).toLocaleString()} ${U3[l.unit]}` : ''}</td><td>${whole(l.total)}</td></tr>`).join('')}<tr class="tot"><td>${t('total')}</td><td></td><td>${whole(S.cost)} ${esc(CUR())}</td></tr></tbody></table></details>`;
 }
 const addJobs = wins => HS.jobs.push(barJobs(wins, hGet, colorKey)) - 1;
@@ -399,7 +399,7 @@ function viewHist() { HS.calc.clear(); HS.sm = null; const v = hView(), del = st
   <div class="btns"><button class="btn" id="hCsv">${t('csvAll')}</button></div>
   ${del.length ? `<details class="donebox"><summary>${t('trash')} (${del.length})</summary><table><tbody>${del.slice(0, 100).map(r => `<tr><td>${esc(r.cust || '—')}</td><td dir="ltr">${r.w}×${r.h}</td><td>${esc(r.date)}</td><td class="hint">${esc(r.by || '')}</td><td><button class="btn sm" data-restore="${r.id}">${t('restore')}</button></td></tr>`).join('')}</tbody></table></details>` : ''}</section>`; }
 function histList() {
-  HS.jobs = []; $('hl').innerHTML = (hView() === 'hCust' ? histCust() : histPer(hView() === 'hYear' ? 4 : 7)) || `<p class="hint">${t('empty')}</p>`; runBars();
+  HS.jobs = []; $('hl').innerHTML = (hView() === 'hCust' ? histCust() : histPer(hView() === 'hYear' ? 4 : 7)) || `<p class="hint">${t(hView() === 'hCust' ? 'empty' : 'hNoDone')}</p>`; runBars();
 }
 function histCust() {
   const q = U.q.trim().toLowerCase(), groups = new Map();
@@ -411,7 +411,8 @@ function histCust() {
     ${ok.length ? sumTiles(S, id) : ''}<div class="chips">${w.map(r => `<button class="btn sm" data-open="${r.id}" title="${esc(r.by || '')}">${r.done ? '✓ ' : ''}${r.w}×${r.h}${r.qty > 1 ? ' ×' + r.qty : ''} · ${t(r.type)}</button>`).join('')}</div>${ok.length ? sumMore(S, id, 'c' + w[0].custId) : ''}</div>`; }).join('');
 }
 function histPer(len) {
-  return byPeriod(store.live().filter(valid), len).map(([k, w]) => { const S = sumWins(w, hGet), id = addJobs(w);
+  // الشهور والسنين: اللي اتعلّم «تم» بس
+  return byPeriod(store.live().filter(r => r.done && valid(r)), len).map(([k, w]) => { const S = sumWins(w, hGet), id = addJobs(w);
     const months = len === 4 && k ? `<div class="scx"><table class="mon"><thead><tr><th>${t('hMon')}</th><th>${t('windows')}</th><th>${t('rods')}</th><th>${t('hCost')}</th></tr></thead><tbody>${byPeriod(w, 7).map(([m, x]) => { const s = sumWins(x, hGet); return `<tr><td>${esc(perName(m).replace(k, '').trim())}</td><td>${s.n}</td><td>${barSlot(addJobs(x))}</td><td>${whole(s.cost)}</td></tr>`; }).join('')}</tbody></table></div>` : '';
     return `<div class="card"><div class="ch"><b class="per">${esc(perName(k))}</b><span class="hint">${t('hCust')}: ${S.custs}</span></div>${sumTiles(S, id, 'big')}${months}${sumMore(S, id, 'p' + k)}</div>`; }).join('');
 }
