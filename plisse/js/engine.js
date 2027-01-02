@@ -22,6 +22,9 @@ export const fixFlag = r => (r.ov?.n ? FIX_N : 0) | (r.ov?.cord ? FIX_CORD : 0);
 // الأقرب الأول، ولو نفس القرب: الأحدث الأول
 const nearest = list => list.sort((a, b) => a[0] - b[0] || b[2] - a[2]);
 export const suggestN = (H, tc, samples) => { const { n, src } = explainN(H, tc, samples); return { n, src }; };
+// ارتفاعات الدفتر فيها بيعمل مسافات أكتر من «المتاح ÷ أقصى مسافة»: [من, لحد, أقل عدد]. 151 في الدفتر 5 · 181–186 تقدير بين 172 (5) و190 (6)، ووافق عليهم Mo
+export const N_BANDS = [[148, 151, 5], [181, 186, 6]];
+const formulaN = H => Math.max(FORM.minN, Math.ceil((H - FORM.hole) / FORM.maxSp), ...N_BANDS.filter(([a, b]) => H >= a && H <= b).map(x => x[2]));
 // نفس الاقتراح ومعاه السبب (شاشة المطوّر بتعرضه): why = fix | vote | formula
 export function explainN(H, tc, samples) {
   const av = H - FORM.hole;
@@ -36,7 +39,7 @@ export function explainN(H, tc, samples) {
     const best = +Object.entries(c).sort((a, b) => b[1] - a[1])[0][0];
     if (best >= FORM.minN && av / best <= FORM.tolSp) return { n: best, src: 'exp', why: 'vote', near: list, votes };
   }
-  return { n: Math.max(FORM.minN, Math.ceil(av / FORM.maxSp)), src: 'formula', why: 'formula', near: list, votes };
+  return { n: formulaN(H), src: 'formula', why: 'formula', near: list, votes };
 }
 export const suggestCord = (Wo, H, tc, samples) => explainCord(Wo, H, tc, samples).cd;
 export function explainCord(Wo, H, tc, samples) {
