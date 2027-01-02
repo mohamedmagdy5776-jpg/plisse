@@ -25,5 +25,8 @@ const olds = Array(10).fill([90, 207, 0, 6, 0, 0]), F = (n, d = 0, f = 1) => [90
 eq(suggestN(207, 0, H.concat(olds, [F(7)])).n, 7, 'one fix wins'); eq(suggestN(207, 0, H.concat(olds, [F(7), F(6)])).n, 6, 'latest fix wins'); eq(suggestN(100, 0, H.concat([F(7)])).n, 3, 'far height untouched');
 w = { type: 'single', mat: 'screen', w: 90, h: 207, qty: 1 };
 eq(calc(w, H.concat([F(7, 10, 2), F(7, 10, 2)])).cd, 0, 'cord: 2 fixes not enough'); eq(calc(w, H.concat(Array(3).fill(F(7, 10, 2)))).cd, 10, 'cord: 3 fixes');
+// ارتفاعات متفق عليها: 148–151 = 5 و181–186 = 6، واللي حواليها زي ما هي، والتصليح بالإيد لسه بيكسب
+for (const tc of [0, 2]) for (const [h, n] of [[147.5, 4], [148, 5], [151, 5], [151.5, 5], [180.5, 5], [181, 6], [186, 6], [186.5, 6]]) eq(suggestN(h, tc, H).n, n, 'band ' + h);
+eq(suggestN(150, 0, H.concat([[90, 150, 0, 4, 0, 1]])).n, 4, 'hand fix beats band');
 const hit = H.filter((r, i) => suggestN(r[1], r[2], H.filter((_, j) => j !== i)).n === r[3]).length; eq(hit >= 190, 1, 'notebook accuracy ' + hit);
 console.log(`${ok} ✓  ${bad} ✗`); process.exit(bad ? 1 : 0);

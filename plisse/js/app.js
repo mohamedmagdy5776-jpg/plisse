@@ -1,11 +1,11 @@
 import { logErr, setDiagCtx, diagId, diagErrs } from './diag.js';
 import { FILES as CODE_FILES, editUrl, search as codeSearch } from './code.js';
 import { T, LANGS, RTL } from './i18n.js';
-import { calc, cost, PRICE_DEFAULTS, tcode, MATS, FORM, FORM_DEFAULTS, setForm, freeze, isFrozen, fixFlag, explainN, explainCord } from './engine.js';
+import { calc, cost, PRICE_DEFAULTS, tcode, MATS, FORM, FORM_DEFAULTS, setForm, freeze, isFrozen, fixFlag, explainN, explainCord, N_BANDS } from './engine.js';
 import { HISTORY } from './history.js';
 import { store, uid, withStockList, hashId } from './store.js';
 import { initSync, signIn, syncSoon, syncNow, pending, isLinked } from './sync-drive.js';
-const VER = 'v37';
+const VER = 'v38';
 import { draw2d, draw3d } from './viz.js';
 import { printSheets as ps } from './print.js';
 const printSheets = (h, ti) => ps(h, ti, SET());
@@ -609,7 +609,7 @@ function mlHTML() {
   const line = (nm, was, now, hand) => `<tr><td>${nm}</td><td>${was}</td><td><b>${hand}</b></td><td>${now} ${now === hand ? '<span class="tag okk">✓</span>' : `<span class="tag fix">${t('mlNot')}</span>`}</td></tr>`;
   const rows = fixes.slice(0, 40).map(r => { const raw = { ...r, ov: {}, done: 0, fz: null }, a = calc(raw, base), b = calc(raw, s), nm = `${esc(r.cust || '—')}<br><span dir="ltr">${r.w}×${r.h}</span>`;
     return (r.ov.n ? line(`${nm} · ${t('intervals')}`, a.n, b.n, +r.ov.n) : '') + (r.ov.cord ? line(`${nm} · ${t('cordL')}`, a.longLen, b.longLen, +r.ov.cord) : ''); }).join('');
-  return `<p>${t('mlWhat')}</p><h3>${t('intervals')}</h3>${eqs([`d = |H &minus; H<sub>i</sub>| + 1.5 &middot; [type &ne; type<sub>i</sub>]`, `n<sub>i</sub>&prime; = round( n<sub>i</sub> &middot; (H &minus; ${F.hole}) / (H<sub>i</sub> &minus; ${F.hole}) )`, 'vote(n) = &Sigma; 1 / (1 + d)', `formula: n = max( ${F.minN}, &lceil; (H &minus; ${F.hole}) / ${F.maxSp} &rceil; )`])}${steps(t('mlSteps'))}
+  return `<p>${t('mlWhat')}</p><h3>${t('intervals')}</h3>${eqs([`d = |H &minus; H<sub>i</sub>| + 1.5 &middot; [type &ne; type<sub>i</sub>]`, `n<sub>i</sub>&prime; = round( n<sub>i</sub> &middot; (H &minus; ${F.hole}) / (H<sub>i</sub> &minus; ${F.hole}) )`, 'vote(n) = &Sigma; 1 / (1 + d)', `formula: n = max( ${F.minN}, &lceil; (H &minus; ${F.hole}) / ${F.maxSp} &rceil; )`, ...N_BANDS.map(([a, b, n]) => `${a} &le; H &le; ${b}: n &ge; ${n}`)])}${steps(t('mlSteps'))}
   <h3>${t('cordL')}</h3>${eqs([`cord = &lceil; 2 &middot; (H &minus; ${F.dL} + W + ${F.cordAdd}) &rceil;<sub>${F.cordRound}</sub> + &Delta;`, 'd = |W &minus; W<sub>i</sub>| / 2 + |H &minus; H<sub>i</sub>| / 4 + 2 &middot; [type &ne; type<sub>i</sub>]'])}<p class="hint">${t('mlCord')}</p>
   <h3>${t('mlTry')}</h3><div class="row"><label class="sm">${t('w')}<input id="mxW" type="number" inputmode="decimal" value="${XP.w}"></label><label class="sm">${t('h')}<input id="mxH" type="number" inputmode="decimal" value="${XP.h}"></label><label class="sm">${t('type')}<select id="mxT">${['single', 'double'].map(v => opt(v, XP.type, t(v))).join('')}</select></label></div><div id="mxOut"></div>
   <h3>${t('mlAcc')}</h3><div class="sum"><span><b dir="ltr">${A.ml} / ${A.all}</b>${t('mlAccMl')}</span><span><b dir="ltr">${A.fo} / ${A.all}</b>${t('mlAccF')}</span></div><p class="hint">${t('mlAccNote')}</p>

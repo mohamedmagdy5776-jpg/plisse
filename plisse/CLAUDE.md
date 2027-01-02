@@ -29,7 +29,7 @@ Never commit secrets: the Apps Script KEY / `apps-script/Code.gs` is NOT in the 
 
 ## Confirmed business rules (cm) — defaults, editable in «المعادلات»
 W = Wo−2.5 ×2 · L = H−6 ×2 · inL = H−8 ×1 single / ×2 double (per-window 1/2 choice) · strip = H−3 ×2 / ×4
-Holes: available = H−11, spacing = floor(available/n, 0.1), max 35 (35.5 special), min 3 holes (n ≥ 2).
+Holes: available = H−11, spacing = floor(available/n, 0.1), max 35 (35.5 special), min 3 holes (n ≥ 2). Exceptions from the notebook (`N_BANDS`): H 148–151 → at least 5 intervals, H 181–186 → at least 6.
 Long cord = ceil10(2×(L+Wo+10)) (±10 learned); short = long/2.
 Pleats = ceil(Wo/size) (screen/cell/curtain 2.9, blackout 1); double "mid" = ceil(all/2) per sash, "full" = all per sash; count × qty.
 Cost (EGP): material per m² (double full = sum, mid = average) · kit fixed per window (35/60) · cord metres × 1.25 · magnet height m × 70 · strip height m × 16/32 · perimeter aluminium 2×(Wo+H) m × 64.25 · inL height m × count × 108. Manufacturing cost only (Mo adds profit himself).
