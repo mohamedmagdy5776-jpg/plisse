@@ -13,6 +13,9 @@ export function setForm(o = {}) {
 }
 export const PRICE_DEFAULTS = { screen: 55, cell: 95, curtain: 270, blackout: 500, kit1: 35, kit2: 60, strip1: 16, strip2: 32, cordm: 1.25, perim: 64.25, inl: 108, mag: 70 };
 const ceil10 = x => Math.ceil(x / (FORM.cordRound || 1)) * (FORM.cordRound || 1);
+// أطوال خيط بتتكتب برقم أسهل للي بيقطع (قرار Mo): المعادلة → الطول. لأطول بس، عمره ما يقصر عن المعادلة
+export const CORD_EASY = { 390: 400 };
+const cordBase = x => { const c = ceil10(x); return CORD_EASY[c] || c; };
 export const tcode = w => (w.type === 'single' ? 0 : 2);
 
 // samples = [[العرض, الارتفاع, النوع, عدد المسافات, فرق الخيط, تصليح؟], ...] مرتبة من الأقدم للأحدث — من ملف الخبرة (الـ AI) أو من الدفتر
@@ -24,9 +27,13 @@ const nearest = list => list.sort((a, b) => a[0] - b[0] || b[2] - a[2]);
 export const suggestN = (H, tc, samples) => { const { n, src } = explainN(H, tc, samples); return { n, src }; };
 // ارتفاعات الدفتر فيها بيعمل مسافات أكتر من «المتاح ÷ أقصى مسافة»: [من, لحد, أقل عدد]. 151 في الدفتر 5 · 181–186 تقدير بين 172 (5) و190 (6)، ووافق عليهم Mo
 export const N_BANDS = [[148, 151, 5], [181, 186, 6]];
+// ارتفاعات عدد مسافاتها ثابت بقرار Mo (الدفتر فيها مرة 6 ومرة 7): [من, لحد, العدد]. بتكسب التعلّم، وتعديل الشباك نفسه بالإيد بس اللي بيغيّرها
+export const N_FIXED = [[205, 213, 7]];
 const formulaN = H => Math.max(FORM.minN, Math.ceil((H - FORM.hole) / FORM.maxSp), ...N_BANDS.filter(([a, b]) => H >= a && H <= b).map(x => x[2]));
-// نفس الاقتراح ومعاه السبب (شاشة المطوّر بتعرضه): why = fix | vote | formula
+// نفس الاقتراح ومعاه السبب (شاشة المطوّر بتعرضه): why = rule | fix | vote | formula
 export function explainN(H, tc, samples) {
+  const rule = N_FIXED.find(([a, b]) => H >= a && H <= b);
+  if (rule) return { n: Math.max(FORM.minN, rule[2]), src: 'formula', why: 'rule', near: [], votes: {} };
   const av = H - FORM.hole;
   const all = nearest(samples.map((r, i) => [Math.abs(r[1] - H) + (r[2] === tc ? 0 : 1.5), r, i]));
   // تصليح بالإيد لنفس النوع وفي حدود 1 سم: آخر تصليح يكسب على طول
@@ -58,7 +65,7 @@ function calcLive(w, samples) {
   const Wo = +w.w || 0, H = +w.h || 0, q = +w.qty || 1, two = w.type === 'double', sets = two ? 2 : 1, inlN = +w.inl || sets, tc = tcode(w); // inlN: عدد أعواد inL في الشباك (1 أو 2)
   const sn = suggestN(H, tc, samples), n = Math.max(FORM.minN, w.ov?.n || sn.n), av = H - FORM.hole;
   const sp = Math.floor(av / n * 10) / 10, N = n + 1, L = H - FORM.dL;
-  const cd = suggestCord(Wo, H, tc, samples), base = ceil10(2 * (L + Wo + FORM.cordAdd)), longLen = w.ov?.cord || base + cd;
+  const cd = suggestCord(Wo, H, tc, samples), base = cordBase(2 * (L + Wo + FORM.cordAdd)), longLen = w.ov?.cord || base + cd;
   const pleats = m => { const all = Math.ceil(Wo / (MATS[m]?.ps || 2.9)); return two && w.motion === 'mid' ? Math.ceil(all / 2) : all; };
   const pl = w.ov?.pl || pleats(w.mat), pl2 = two ? pleats(w.mat2 || w.mat) : null;
   return {

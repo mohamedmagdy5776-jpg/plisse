@@ -29,11 +29,11 @@ Never commit secrets: the Apps Script KEY / `apps-script/Code.gs` is NOT in the 
 
 ## Confirmed business rules (cm) — defaults, editable in «المعادلات»
 W = Wo−2.5 ×2 · L = H−6 ×2 · inL = H−8 ×1 single / ×2 double (per-window 1/2 choice) · strip = H−3 ×2 / ×4
-Holes: available = H−11, spacing = floor(available/n, 0.1), max 35 (35.5 special), min 3 holes (n ≥ 2). Exceptions from the notebook (`N_BANDS`): H 148–151 → at least 5 intervals, H 181–186 → at least 6.
-Long cord = ceil10(2×(L+Wo+10)) (±10 learned); short = long/2.
+Holes: available = H−11, spacing = floor(available/n, 0.1), max 35 (35.5 special), min 3 holes (n ≥ 2). Exceptions from the notebook (`N_BANDS`): H 148–151 → at least 5 intervals, H 181–186 → at least 6. Fixed by Mo (`N_FIXED`): H 205–213 → always 7, beats learning; only the window's own manual number (`ov.n`) changes it.
+Long cord = ceil10(2×(L+Wo+10)) (±10 learned); a result of 390 becomes 400 (`CORD_EASY`, easier for the cutter; 410 stays 410); short = long/2.
 Pleats = ceil(Wo/size) (screen/cell/curtain 2.9, blackout 1); double "mid" = ceil(all/2) per sash, "full" = all per sash; count × qty.
 Cost (EGP): material per m² (double full = sum, mid = average) · kit fixed per window (35/60) · cord metres × 1.25 · magnet height m × 70 · strip height m × 16/32 · perimeter aluminium 2×(Wo+H) m × 64.25 · inL height m × count × 108. Manufacturing cost only (Mo adds profit himself).
 Cutting (أقصى استفادة): bar 650, kerf 0.5 per piece, trim 2 each end. Frame (W+L) and inL are separate profiles, both split by colour (exact colour code text). inL never "two bars together". Customer window numbers are per customer (#1, #2…). Offcuts ≥ 30 cm saved automatically when all windows of a colour that day are marked done; app asks before using an offcut.
-Learning: sample rows are `[Wo, H, type, n, cordDelta, fix]` oldest→newest (`fix` bit 1 = intervals corrected by hand, bit 2 = cord). Intervals: the latest hand correction of the same type within 1 cm wins, else 7 nearest (newest wins ties). Cord: formula, unless 3 hand corrections nearby agree (the notebook does not improve cord).
+Learning: sample rows are `[Wo, H, type, n, cordDelta, fix]` oldest→newest (`fix` bit 1 = intervals corrected by hand, bit 2 = cord). Intervals (outside `N_FIXED` heights): the latest hand correction of the same type within 1 cm wins, else 7 nearest (newest wins ties). Cord: formula, unless 3 hand corrections nearby agree (the notebook does not improve cord).
 Done windows are frozen: `fz` on the record keeps the numbers and prices of that moment (`freeze`/`isFrozen` in engine.js); editing the window's own data changes only what was edited, keeps the old prices (except a changed material/type), and re-freezes it.
 Offcuts: always save through `saveStock` — removals are kept in `stockDel` and `mergePrices` (store.js) unions both devices; other prices/settings are newest-wins.
